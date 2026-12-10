@@ -65,13 +65,21 @@ flowchart TD
 
 ```mermaid
 stateDiagram-v2
- [*] --> Enabled: approve generation
- Enabled --> Disabled: disable; cancel unsent
- Disabled --> Enabled: re-enable new generation
- Enabled --> Withdrawn: withdraw approval; cancel unsent
- Withdrawn --> Enabled: reapprove new generation
- Enabled --> Paused: dispatch-only pause
- Paused --> Enabled: resume and reconcile eligible work
+ state Subscription {
+  [*] --> SubEnabled: new generation
+  SubEnabled --> SubClosed: disable
+  SubClosed --> SubEnabled: re-enable
+ }
+ state Approval {
+  [*] --> Approved: new approval generation
+  Approved --> ApprovalClosed: withdraw
+  ApprovalClosed --> Approved: reapprove
+ }
+ state Dispatch {
+  [*] --> Running
+  Running --> Paused: pause
+  Paused --> Running: resume
+ }
 ```
 
 ```mermaid
@@ -85,10 +93,10 @@ sequenceDiagram
  D-->>M: Commit and audit
  M-->>O: Outcome
  W->>D: Settle already-started send with lease
- D-->>W: Record outcome; cancelled generation cannot create successor
+ D-->>W: Record outcome and prevent successor for cancelled generation
 ```
 
-Send-start authorization and controls serialize on the same SQL records. A control response blocks later authorizations but is not a quiescence barrier: earlier authorizations are in flight until settled or reconciled, including an ambiguous crash around HTTP handoff. Pause permits an already authorized eligible failure to commit one successor and outbox at the original computed due time; resume reconciles it without changing that time. Pause is independent of subscription and approval generations; the state chart depicts its operational effect, not a single combined database enum. In-flight sends may complete.
+Send-start authorization and controls serialize on the same SQL records. A control response blocks later authorizations but is not a quiescence barrier: earlier authorizations are in flight until settled or reconciled, including an ambiguous crash around HTTP handoff. Pause permits an already authorized eligible failure to commit one successor and outbox at the original computed due time; resume reconciles it without changing that time. The chart shows independent subscription, approval and dispatch axes. Resume changes only dispatch state and never reopens a closed subscription or approval generation. In-flight sends may complete.
 
 ## Queue repair and send/settle
 
@@ -138,7 +146,7 @@ sequenceDiagram
  R--xW: Response lost
  W->>D: Conditional settlement or lease expires
  T->>D: Repair expired work
- Note over W,R: Takeover may resend; receiver owns deduplication
+ Note over W,R: Takeover may resend and receiver owns deduplication
  W->>D: Winner records result and atomic successor plus outbox if eligible
 ```
 
@@ -152,8 +160,9 @@ flowchart TD
  D --> E[Reconcile receiver effects]
  E --> F{Exclusive authority and completeness proven?}
  F -->|No| G[Remain fenced and investigate]
- F -->|Yes| H[Reopen in controlled order or retire]
- H --> I[For retirement revoke, delete and verify readback]
+ F -->|Yes| H{Disposition}
+ H -->|Live service| I[Reopen in controlled order]
+ H -->|Disposable retirement| J[Revoke, delete and verify readback]
 ```
 
 ```mermaid
@@ -163,7 +172,7 @@ sequenceDiagram
  participant D as Origin
  participant R as Receiver
  O->>W: Fence and drain
- O->>D: Isolate old primary; establish durable boundary
+ O->>D: Isolate old primary and establish durable boundary
  O->>D: Restore and reconcile independent 201 receipts and owed work
  O->>R: Reconcile external effects and receipts
  O->>W: Reopen only after exclusive authority and completeness proof

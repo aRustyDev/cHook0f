@@ -2,7 +2,7 @@
 
 [Design index](index.md) · [Producer API](worker-producer-api.md) · [Private administration](worker-private-admin.md) · [Background dispatch](worker-dispatch.md) · [Flows and state](worker-flows.md) · [Runtime assessment](runtime-analysis.md) · [Reconciled stages](stage-plan.md)
 
-Status: proposed phase 4 contracts, based on the [phase 4 plan](../../../../runs/20261209-deja-design/wave1/aethersprite/phase-04-plan.md) and [draft source specification](../../../../runs/20261209-deja-design/wave1/aethersprite/draft-plan/docs/source-spec.md). No Worker or receipt is implemented here. Draft source descriptions are not independently verified. [W-001](https://github.com/aRustyDev/cHook0f/issues/1), native client/source parity, and hosted qualification remain open. A fresh independent review is required before phase 5; owners and review verdict are unassigned.
+Status: proposed phase 4 contracts, based on the [phase 4 plan](../../../../runs/20261209-deja-design/wave1/aethersprite/phase-04-plan.md) and [draft source specification](../../../../runs/20261209-deja-design/wave1/aethersprite/draft-plan/docs/source-spec.md). No Worker or receipt is implemented here. Draft source descriptions are not independently verified. [W-001](https://github.com/aRustyDev/cHook0f/issues/1), native client/source parity, and hosted qualification remain open. The [Worker review](../../../../runs/20261209-deja-design/wave1/aethersprite/phase-04-review-02.md) accepted exact candidate `e7dde9325b2cfed87820842fa2eae4c1c02c1658`; hosted qualification and current final-corpus review remain open.
 
 ```mermaid
 flowchart LR
@@ -18,7 +18,7 @@ flowchart LR
  R --> RS[(Receiver-owned effects and receipts)]
 ```
 
-Each box is a proposed independent trust boundary except Queue and the scheduled handler within the background deployment. No service bindings between Workers are required. Background combines publisher, reconciler, sender and separately privileged retention maintenance for the trial; splitting publisher from sender is conditional on measured isolation, scale or key-access needs. PostgreSQL is authoritative; Hyperdrive is connection infrastructure and Queue is a wake-up hint. Role-specific credentials, uncached reads, limits and runtime enforcement require hosted tests.
+Queue is an external hint service and a distinct failure boundary. The scheduled, publisher/reconciler and consumer/sender handlers share the proposed background Worker deployment; the diagram shows their logical interactions. No service bindings between Workers are required. Background combines publisher, reconciler, sender and separately privileged retention maintenance for the trial; splitting publisher from sender is conditional on measured isolation, scale or key-access needs. PostgreSQL is authoritative; Hyperdrive is connection infrastructure and Queue is a wake-up hint. Role-specific credentials, uncached reads, limits and runtime enforcement require hosted tests.
 
 ## Cross-service acceptance and operational readiness
 
