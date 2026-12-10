@@ -1,6 +1,6 @@
 # Aethersprite: initial seam inventory
 
-Status: phase 3 revised proposal, 2026-12-09; pending independent review. Repository base `7e7a6d886e13c40f3f972fe9e8f268127180187e` contains only a license. No service, hosted qualification, deployment, or receipt described here has been implemented or observed in this repository. [Worker specifications and flows](workers.md); [data flows](data-flows.md); [permissions](permissions.md); [runtime assessment](runtime-analysis.md); [backward stage draft](stage-backward.md); [System design and synthetic slice](system-design.md); [platform alternatives and qualification](platform-alternatives.md).
+Status: phase 3 revised proposal, 2026-12-09; pending independent review. Repository base `7e7a6d886e13c40f3f972fe9e8f268127180187e` contains only a license. No service, hosted qualification, deployment, or receipt described here has been implemented or observed in this repository. [Worker specifications and flows](workers.md); [data flows](data-flows.md); [permissions](permissions.md); [runtime assessment](runtime-analysis.md); [reconciled stage plan](stage-plan.md); [backward stage draft](stage-backward.md); [System design and synthetic slice](system-design.md); [platform alternatives and qualification](platform-alternatives.md).
 
 ## Evidence and scope
 

@@ -1,6 +1,6 @@
 # Worker specifications
 
-[Design index](index.md) · [Producer API](worker-producer-api.md) · [Private administration](worker-private-admin.md) · [Background dispatch](worker-dispatch.md) · [Flows and state](worker-flows.md) · [Runtime assessment](runtime-analysis.md)
+[Design index](index.md) · [Producer API](worker-producer-api.md) · [Private administration](worker-private-admin.md) · [Background dispatch](worker-dispatch.md) · [Flows and state](worker-flows.md) · [Runtime assessment](runtime-analysis.md) · [Reconciled stages](stage-plan.md)
 
 Status: proposed phase 4 contracts, based on the [phase 4 plan](../../../../runs/20261209-deja-design/wave1/aethersprite/phase-04-plan.md) and [draft source specification](../../../../runs/20261209-deja-design/wave1/aethersprite/draft-plan/docs/source-spec.md). No Worker or receipt is implemented here. Draft source descriptions are not independently verified. [W-001](https://github.com/aRustyDev/cHook0f/issues/1), native client/source parity, and hosted qualification remain open. A fresh independent review is required before phase 5; owners and review verdict are unassigned.
 
