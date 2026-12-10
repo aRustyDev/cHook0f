@@ -1,6 +1,6 @@
 # Reconciled stage plan
 
-[Design index](index.md) · [Backward draft](stage-backward.md) · [Forward draft](stage-forward.md) · [Workers and flows](workers.md) · [Data and permissions](data-flows.md) · [Permission inventory](permissions.md) · [Runtime assessment](runtime-analysis.md) · [Pinned issue graph](../../../../runs/20261209-deja-design/wave1/aethersprite/draft-plan/docs/github-issues.md)
+[Design index](index.md) · [Backward draft](stage-backward.md) · [Forward draft](stage-forward.md) · [Workers and flows](workers.md) · [Data and permissions](data-flows.md) · [Permission inventory](permissions.md) · [Runtime assessment](runtime-analysis.md) · [Architecture decisions](architecture-decisions.md) · [Pinned issue graph](../../../../runs/20261209-deja-design/wave1/aethersprite/draft-plan/docs/github-issues.md)
 
 This canonical proposal reconciles the independently reviewed drafts at `53b89716aaed68b07ff3cc55af90f266d2f46117` using the [phase 9 analysis](../../../../runs/20261209-deja-design/wave1/aethersprite/phase-09-analysis.md). It does not claim implementation, stage completion or hosted evidence. Preserve both drafts and the pinned W-001–W-020 direct dependency graph unchanged. Each promotion records actual candidate and environment, evidence producer, accepting owner, evidence scope and verdict; all owners and verdicts are currently unassigned and open. Stage names here are the authoritative planning names for this corpus, not the provisional S1–S4 groupings in the runtime assessment.
 
