@@ -1,6 +1,6 @@
 # Worker flows and state
 
-[Worker index](workers.md) · [Producer](worker-producer-api.md) · [Administration](worker-private-admin.md) · [Dispatch](worker-dispatch.md). All diagrams describe proposed behavior; no observed implementation is implied.
+[Data-flow inventory](data-flows.md) · [Permissions](permissions.md) · [Worker index](workers.md) · [Producer](worker-producer-api.md) · [Administration](worker-private-admin.md) · [Dispatch](worker-dispatch.md). All diagrams describe proposed behavior; no observed implementation is implied.
 
 ## Overall flow
 
