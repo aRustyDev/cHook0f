@@ -18,7 +18,7 @@ flowchart LR
  R --> RS[(Receiver-owned effects and receipts)]
 ```
 
-Each box is a proposed independent trust boundary except Queue and the scheduled handler within the background deployment. No service bindings between Workers are required. Background combines publisher, reconciler and sender for the trial; splitting publisher from sender is conditional on measured isolation, scale or key-access needs. PostgreSQL is authoritative; Hyperdrive is connection infrastructure and Queue is a wake-up hint. Role-specific credentials, uncached reads, limits and runtime enforcement require hosted tests.
+Each box is a proposed independent trust boundary except Queue and the scheduled handler within the background deployment. No service bindings between Workers are required. Background combines publisher, reconciler, sender and separately privileged retention maintenance for the trial; splitting publisher from sender is conditional on measured isolation, scale or key-access needs. PostgreSQL is authoritative; Hyperdrive is connection infrastructure and Queue is a wake-up hint. Role-specific credentials, uncached reads, limits and runtime enforcement require hosted tests.
 
 ## Cross-service acceptance and operational readiness
 

@@ -50,7 +50,7 @@ sequenceDiagram
  A-->>P: Value for independent comparison
 ```
 
-The reconciliation read is a proposed integration requirement, not a verified source route. It must detect same-ID different-byte collisions. Publication, admission and receiver effect receipts belong to their respective owners.
+Admission and replay both match subscriptions in the same application that are enabled, non-deleted, attached to the event type, and whose required label pairs all exactly match event labels; each uses a commit-consistent snapshot, with replay using current configuration. The reconciliation read is a proposed integration requirement, not a verified source route. It must detect same-ID different-byte collisions. Publication, admission and receiver effect receipts belong to their respective owners.
 
 ## Replay and operator lifecycle
 
@@ -88,7 +88,7 @@ sequenceDiagram
  D-->>W: Record outcome; cancelled generation cannot create successor
 ```
 
-Pause is independent of subscription and approval generations; the state chart depicts its operational effect, not a single combined database enum. In-flight sends may complete.
+Send-start authorization and controls serialize on the same SQL records. A control response blocks later authorizations but is not a quiescence barrier: earlier authorizations are in flight until settled or reconciled, including an ambiguous crash around HTTP handoff. Pause permits an already authorized eligible failure to commit one successor and outbox at the original computed due time; resume reconciles it without changing that time. Pause is independent of subscription and approval generations; the state chart depicts its operational effect, not a single combined database enum. In-flight sends may complete.
 
 ## Queue repair and send/settle
 
@@ -99,8 +99,10 @@ flowchart TD
  C --> D[Consumer reloads SQL eligibility]
  D -->|Not due, paused, cancelled or settled| E[No send]
  D -->|Eligible| F[Claim fenced lease]
- F --> G[Recheck generation and send outside transaction]
- G --> H[Conditional settlement]
+ F --> G[Serialized durable send-start authorization]
+ G -->|Authorized| L[Send outside transaction]
+ G -->|Control won| E
+ L --> H[Conditional settlement]
  H -->|Eligible nonterminal failure| I[Atomic result, one successor and outbox]
  H -->|Terminal or stale| J[No successor or successor outbox]
  I --> A
@@ -130,6 +132,7 @@ sequenceDiagram
  T->>Q: Publish attempt ID
  Q->>W: Hint, possibly duplicate
  W->>D: Claim eligible attempt with lease token
+ W->>D: Serialize send-start against controls and commit authorization
  W->>R: Signed exact bytes
  R->>R: Atomically deduplicate and commit effect receipt
  R--xW: Response lost
@@ -143,7 +146,7 @@ sequenceDiagram
 
 ```mermaid
 flowchart TD
- A[Fence admission, replay, admin, maintenance, claims and settlement] --> B[Drain transactions and isolate old primary and sender]
+ A[Fence admission, replay, admin, maintenance, claims and settlement] --> B[Drain or reconcile authorized sends; isolate old primary and sender]
  B --> C[Establish durable boundary or surviving synchronous timeline]
  C --> D[Restore and reconcile receipts, bytes, attempts, results and outbox]
  D --> E[Reconcile receiver effects]
