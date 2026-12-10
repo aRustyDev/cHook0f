@@ -1,6 +1,6 @@
 # Delivery roadmap
 
-[Design index](index.md) · [Reconciled stages](stage-plan.md) · [Reviewed task register](tasks.md) · [Workers](workers.md) · [Permissions](permissions.md) · [Source issue graph](../../../../runs/20261209-deja-design/wave1/aethersprite/draft-plan/docs/github-issues.md)
+[Design index](index.md) · [Reconciled stages](stage-plan.md) · [Reviewed task register](tasks.md) · [Workers](workers.md) · [Permissions](permissions.md) · Source issue graph (local run record `runs/20261209-deja-design/wave1/aethersprite/draft-plan/docs/github-issues.md`)
 
 This proposed roadmap derives from the task set at `03b31e65e25daa418f2b51aab0802e122717692f`. It sets no dates, estimates or claim of execution. All implementation, source/fixture, provisioner, operator, receiver, evidence producer, accepting reviewer and cleanup owners remain unassigned; all stage and task verdicts are open. T01–T20 preserve the original W-001–W-020 direct issue graph; T21 is an additional PoC witness gate, not a new source issue dependency. The [task register](tasks.md#tasks-and-direct-dependencies) is authoritative for each task's exact dependencies, original issue link, acceptance and per-task lifecycle. No task or stage advances on a narrower result than its acceptance requires.
 

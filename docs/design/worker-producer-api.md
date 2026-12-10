@@ -1,6 +1,6 @@
 # Producer API Worker
 
-[Worker index](workers.md) · [Flows](worker-flows.md) · [Draft source](../../../../runs/20261209-deja-design/wave1/aethersprite/draft-plan/docs/source-spec.md)
+[Worker index](workers.md) · [Flows](worker-flows.md) · Draft source (local run record `runs/20261209-deja-design/wave1/aethersprite/draft-plan/docs/source-spec.md`)
 
 This proposed public HTTPS Worker authenticates a scoped producer before validation or lookup. It owns admission, scoped history and replay transactions, not configuration, Queue publication or signing keys. It uses a restricted PostgreSQL role through an uncached Hyperdrive binding; no Queue or inter-Worker service binding. Exact credential issuance, limits, error schemas and database grants are decisions and require hosted proof.
 

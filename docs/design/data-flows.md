@@ -2,7 +2,7 @@
 
 [Design index](index.md) · [Worker flows](worker-flows.md) · [Permissions](permissions.md) · [Worker specifications](workers.md)
 
-Phase 5 proposal against `e7dde9325b2cfed87820842fa2eae4c1c02c1658`; no hosted data flow or provider guarantee has been observed. Worker contracts and the [draft source](../../../../runs/20261209-deja-design/wave1/aethersprite/draft-plan/docs/source-spec.md) are the sources for the following proposed flows. W-001 native parity, exact schemas, owners and hosted qualification remain open.
+Phase 5 proposal against `e7dde9325b2cfed87820842fa2eae4c1c02c1658`; no hosted data flow or provider guarantee has been observed. Worker contracts and the draft source (local run record `runs/20261209-deja-design/wave1/aethersprite/draft-plan/docs/source-spec.md`) are the sources for the following proposed flows. W-001 native parity, exact schemas, owners and hosted qualification remain open.
 
 ## Synthetic object and lifecycle
 
