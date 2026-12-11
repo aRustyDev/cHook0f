@@ -1,6 +1,6 @@
 # Aethersprite platform alternatives and qualification
 
-[Seam inventory](index.md) · [System design](system-design.md). This is a phase 3 proposal, not a hosted result. The [phase 2 plan](../../../../runs/20261209-deja-design/wave1/aethersprite/phase-02-plan.md) and [analysis](../../../../runs/20261209-deja-design/wave1/aethersprite/phase-02-analysis.md) record the comparison; provider links below were checked in that analysis on 2026-12-09. Account-specific availability, quotas, prices, permissions and actual behavior require fresh qualification. Owners are unassigned.
+[Seam inventory](index.md) · [System design](system-design.md). This is a phase 3 proposal, not a hosted result. The phase 2 plan (local run record `runs/20261209-deja-design/wave1/aethersprite/phase-02-plan.md`) and analysis (local run record `runs/20261209-deja-design/wave1/aethersprite/phase-02-analysis.md`) record the comparison; provider links below were checked in that analysis on 2026-12-09. Account-specific availability, quotas, prices, permissions and actual behavior require fresh qualification. Owners are unassigned.
 
 | Candidate | Decision and tradeoff | Qualification or limitation |
 | --- | --- | --- |

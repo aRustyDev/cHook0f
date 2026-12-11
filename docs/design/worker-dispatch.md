@@ -1,6 +1,6 @@
 # Background dispatch Worker
 
-[Worker index](workers.md) · [Flows](worker-flows.md) · [Draft source](../../../../runs/20261209-deja-design/wave1/aethersprite/draft-plan/docs/source-spec.md)
+[Worker index](workers.md) · [Flows](worker-flows.md) · Draft source (local run record `runs/20261209-deja-design/wave1/aethersprite/draft-plan/docs/source-spec.md`)
 
 The proposed private background deployment combines scheduled publisher/reconciler and Queue consumer/sender. Its independent scheduled trigger works even when ingress and Queue are idle. Only this Worker has Queue producer and consumer bindings; messages contain attempt IDs only, confer no authorization and are not authoritative. It uses uncached Hyperdrive with a constrained claim, settlement and outbox role and access to the destination signing key versions required for eligible sends. No public route or inter-Worker service binding is required. Split publisher and signer only after a measured isolation or scale decision; combined compromise exposes both privileges.
 

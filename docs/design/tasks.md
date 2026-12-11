@@ -1,6 +1,6 @@
 # Worker-stage implementation task register
 
-[Reconciled stage plan](stage-plan.md) · [Worker specs](workers.md) · [Data flows](data-flows.md) · [Permissions](permissions.md) · [Runtime](runtime-analysis.md) · [Source issue graph](../../../../runs/20261209-deja-design/wave1/aethersprite/draft-plan/docs/github-issues.md)
+[Reconciled stage plan](stage-plan.md) · [Worker specs](workers.md) · [Data flows](data-flows.md) · [Permissions](permissions.md) · [Runtime](runtime-analysis.md) · Source issue graph (local run record `runs/20261209-deja-design/wave1/aethersprite/draft-plan/docs/github-issues.md`)
 
 Phase 10 draft at `573acf1bc29a1f6ff2d88d7fd5bc8cf7c48873d2`. Tasks describe future work; no implementation, evidence or stage exit is claimed. T01–T20 map one-to-one to W-001–W-020 without changing their direct dependency graph; shared T21 adds the PoC stage witness without adding issue dependencies. Every producer, implementing owner, cleanup owner and accepting reviewer is **unassigned**; every verdict is **open**. An independent whole-set review is required before roadmap generation. Requirements and evidence below derive from the linked reconciled plan and Worker specs; source descriptions remain subject to W-001.
 

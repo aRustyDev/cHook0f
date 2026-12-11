@@ -1,8 +1,8 @@
 # Backward stage analysis
 
-[Design index](index.md) · [Worker specifications](workers.md) · [Data flows](data-flows.md) · [Permissions](permissions.md) · [Runtime assessment](runtime-analysis.md) · [Draft issue dependency index](../../../../runs/20261209-deja-design/wave1/aethersprite/draft-plan/docs/github-issues.md)
+[Design index](index.md) · [Worker specifications](workers.md) · [Data flows](data-flows.md) · [Permissions](permissions.md) · [Runtime assessment](runtime-analysis.md) · Draft issue dependency index (local run record `runs/20261209-deja-design/wave1/aethersprite/draft-plan/docs/github-issues.md`)
 
-This phase 7 draft works backward from the proposed Production target at baseline `4d510fe2251bd8d773fab49e71472beb374d53ce`; it is separate from the target design and any independent forward draft. No implementation, hosted qualification, stage exit or deployment is claimed. The [writer plan](../../../../runs/20261209-deja-design/wave1/aethersprite/phase-07-plan.md) records the 96 draft snapshot hashes rechecked without mismatch. Draft issue IDs identify planned work and dependencies, not current issue status. W-001 source and native-client parity and provider/account guarantees remain open. Independent review of the committed draft and later reconciliation are required; the forward analysis must not consume this draft or its review before reconciliation.
+This phase 7 draft works backward from the proposed Production target at baseline `4d510fe2251bd8d773fab49e71472beb374d53ce`; it is separate from the target design and any independent forward draft. No implementation, hosted qualification, stage exit or deployment is claimed. The writer plan (local run record `runs/20261209-deja-design/wave1/aethersprite/phase-07-plan.md`) records the 96 draft snapshot hashes rechecked without mismatch. Draft issue IDs identify planned work and dependencies, not current issue status. W-001 source and native-client parity and provider/account guarantees remain open. Independent review of the committed draft and later reconciliation are required; the forward analysis must not consume this draft or its review before reconciliation.
 
 ## Production ← MVP
 
@@ -40,7 +40,7 @@ PoC proves four independent foundations, not a production service: W-001 pins so
 
 ## Cross-stage dependencies and open decisions
 
-The issue chain is W-001/W-002 → W-003/W-004 → W-005–W-011 → W-012–W-016 → W-017–W-020, with exact direct blockers in the [draft issue index](../../../../runs/20261209-deja-design/wave1/aethersprite/draft-plan/docs/github-issues.md); the arrows summarize order and do not replace the manifest. Later evidence cannot retrospectively establish an untested earlier property. Stage promotion requires a named producer of each evidence item, an accepting owner, candidate/version, scope and explicit exit verdict; all owners and verdicts remain unassigned.
+The issue chain is W-001/W-002 → W-003/W-004 → W-005–W-011 → W-012–W-016 → W-017–W-020, with exact direct blockers in the draft issue index (local run record `runs/20261209-deja-design/wave1/aethersprite/draft-plan/docs/github-issues.md`); the arrows summarize order and do not replace the manifest. Later evidence cannot retrospectively establish an untested earlier property. Stage promotion requires a named producer of each evidence item, an accepting owner, candidate/version, scope and explicit exit verdict; all owners and verdicts remain unassigned.
 
 Deja is a conditional crossing: agree schema, producer identity, stable ID, exact bytes and digest, scoped reconciliation read, authentication, ordering and replay effects. Deja publication receipt, Aethersprite admission receipt and receiver effect receipt remain independent. Verify lost admission and effect acknowledgments and same-ID differing bytes before relying on integration; none of these receipts implies either other receipt.
 

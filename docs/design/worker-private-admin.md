@@ -1,6 +1,6 @@
 # Private administration Worker
 
-[Worker index](workers.md) · [Flows](worker-flows.md) · [Draft source](../../../../runs/20261209-deja-design/wave1/aethersprite/draft-plan/docs/source-spec.md)
+[Worker index](workers.md) · [Flows](worker-flows.md) · Draft source (local run record `runs/20261209-deja-design/wave1/aethersprite/draft-plan/docs/source-spec.md`)
 
 This proposed private Worker admits only authenticated, authorized operators, scoped to their administrative privileges. It manages application and event-type registries, subscription generations and filters, destination approval generations, producer credential issuance/rotation/revocation, signing-key lifecycle and dispatch controls. Private access mechanism, operator principal, exact routes, request and response schemas, audit retention and approval workflow are decisions; no upstream admin compatibility is claimed. Deny unauthorized changes without disclosing other scopes. Audit actor, action, scope, generation and outcome without secrets or payloads.
 
