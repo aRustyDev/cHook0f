@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "kind": "evaluation",
+  "application_id": "app-aethersprite",
+  "environment": "local",
+  "inputs": [
+    "../../../design/tasks.md",
+    "../../../design/worker-dispatch.md",
+    "../../../design/worker-producer-api.md",
+    "../../../design/system-design.md",
+    "https://github.com/hook0/hook0/tree/a86915abad97eab05f237788589ec094e7d7f23a"
+  ],
+  "artifacts": ["index.md", "result.jsonl"]
+}

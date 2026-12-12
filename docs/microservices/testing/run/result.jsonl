@@ -1,0 +1,10 @@
+{"gate":"source-pin","status":"passed","observed":{"commit":"a86915abad97eab05f237788589ec094e7d7f23a","archiveSha256":"f8784fc3f61d1b8d732c41accd02b239106fcee7108a3e4d258b6a621285ec1b"}}
+{"gate":"admission-scope-and-rollback","status":"passed","observed":{"unauthorized":401,"foreignScope":403,"rolledBack":["event","attempt","outbox"]}}
+{"gate":"aliases-and-zero-match","status":"passed","observed":{"aliases":2,"committedZeroMatchReceipt":true,"ownershipWinners":1,"changedBody":409}}
+{"gate":"unmodified-sdk-retries","status":"passed","observed":{"sdkVersions":["typescript 3.0.0","rust 3.0.0"],"sameOwner":["dropped",409],"foreign":[503,409],"generatedAlias":"/api/v1/event/"}}
+{"gate":"idle-repair-and-lost-ack","status":"passed","observed":{"publishedHintDropped":true,"winningClaims":1,"sent":2,"receiverEffects":1,"staleSettlement":false,"cappedResponseBytes":32}}
+{"gate":"native-v1-and-held-key","status":"passed","observed":{"verified":["typescript","rust"],"bothOriginalBodies":true,"negativesPerVerifier":4,"heldBeforeSendStart":["unavailable","wrong-version"],"resumedVersion":1}}
+{"gate":"retry-successor","status":"passed","observed":{"successors":1,"intents":1,"earlyClaim":false,"rediscoveredAtDue":true}}
+{"gate":"redirect-detail-and-replay","status":"passed","observed":{"redirectFollowed":false,"foreignReplay":404,"scopedReplay":204,"zeroMatchReplayRetainsHistory":true,"originalDetailBytes":true}}
+{"gate":"scoped-history-and-drain","status":"passed","observed":{"summaries":100,"includesRecentZeroMatch":true,"foreignSummary":false,"storesDrained":true}}
+{"gate":"fixture-teardown","status":"passed","observed":{"ownedContainerRemoved":true,"scratchRemoved":true}}
