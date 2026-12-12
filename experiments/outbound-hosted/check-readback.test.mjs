@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { openItems } from './check-readback.mjs';
+import { hostedConfigs } from './config.mjs';
 
 const example = JSON.parse(await readFile(new URL('./readback.example.json', import.meta.url)));
 const now = Date.parse('2026-12-11T13:00:00Z');
@@ -15,7 +16,7 @@ test('the unbound example reports every unresolved input without printing the va
   }
 });
 
-test('a complete synthetic record passes shape checks and unsafe drift is held', () => {
+function completeSample() {
   const sha = 'f'.repeat(64);
   const hex = (n) => n.repeat(32);
   const evidence = 'synthetic-evidence-reference';
@@ -32,10 +33,15 @@ test('a complete synthetic record passes shape checks and unsafe drift is held',
   sample.hyperdrive.producer.id = hex('c');
   sample.hyperdrive.background.id = hex('d');
   Object.assign(sample.queue, {id: hex('e'), bindingReadback: evidence});
-  Object.assign(sample.receiver, {serviceId: 'receiver', ipv4: '10.21.0.10',
+  Object.assign(sample.receiver, {serviceId: '10000000-0000-0000-0000-000000000001', ipv4: '10.21.0.10',
     url: 'https://receiver.example.invalid/receive', connectionPolicyReceipt: evidence});
-  Object.assign(sample.signer, {serviceId: 'signer', ipv4: '10.21.0.11',
+  Object.assign(sample.signer, {serviceId: '10000000-0000-0000-0000-000000000002', ipv4: '10.21.0.11',
     leafUrl: 'https://signer.example.invalid/v1/secret/data/test/key', approvalReceipt: evidence});
+  return sample;
+}
+
+test('a complete synthetic record passes shape checks and unsafe drift is held', () => {
+  const sample = completeSample();
   assert.deepEqual(openItems(sample, now), []);
   sample.owners.independentVerifier = sample.owners.receiverOwner;
   sample.hyperdrive.background.id = sample.hyperdrive.producer.id;
@@ -49,4 +55,27 @@ test('a complete synthetic record passes shape checks and unsafe drift is held',
     'hyperdrive.producer.id and hyperdrive.background.id must differ', 'VPC Service IDs must differ',
     'owners.independentVerifier must differ from owners.receiverOwner',
   ]);
+});
+
+test('the renderer requires approved inputs and creates scoped idle and active configurations', () => {
+  assert.throws(() => hostedConfigs(example, 'active', '/tmp'), /hosted preflight incomplete/);
+  const sample = completeSample();
+  sample.window.expiresAt = '2099-01-01T00:00:00.000Z';
+  sample.deployment = {
+    producerName: 'aethersprite-trial-c-producer', backgroundName: 'aethersprite-trial-c-background',
+    queueName: 'aethersprite-trial-c-hints', producerHostname: 'trial.example.invalid',
+    signingScope: '10000000-0000-0000-0000-000000000003', secondScope: '10000000-0000-0000-0000-000000000004',
+  };
+  const idle = hostedConfigs(sample, 'idle', '/tmp', '/tmp/dist');
+  const active = hostedConfigs(sample, 'active', '/tmp', '/tmp/dist');
+  assert.deepEqual(idle.producer.routes, []);
+  assert.deepEqual(idle.background.triggers.crons, []);
+  assert.deepEqual(idle.background.queues.consumers, []);
+  assert.equal(idle.producer.main, 'dist/producer.js');
+  assert.equal(idle.producer.no_bundle, true);
+  assert.equal(idle.background.workers_dev, false);
+  assert.equal(active.producer.routes[0].pattern, sample.deployment.producerHostname);
+  assert.equal(active.background.triggers.crons[0], '* * * * *');
+  assert.equal(active.background.queues.consumers[0].queue, sample.deployment.queueName);
+  assert.deepEqual(active.background.vpc_services.map((item) => item.service_id), [sample.receiver.serviceId, sample.signer.serviceId]);
 });
