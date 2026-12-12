@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "kind": "evaluation",
+  "application_id": "app-aethersprite",
+  "environment": "local",
+  "inputs": [
+    "../run/index.md",
+    "../../../design/tasks.md",
+    "../../../design/worker-dispatch.md",
+    "../../../design/permissions.md"
+  ],
+  "artifacts": ["index.md", "native.tap", "readback.tap"]
+}
