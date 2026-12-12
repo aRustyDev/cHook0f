@@ -1,0 +1,22 @@
+TAP version 13
+# Subtest: the unbound example reports every unresolved input without printing the values
+ok 1 - the unbound example reports every unresolved input without printing the values
+  ---
+  duration_ms: 0.92725
+  type: 'test'
+  ...
+# Subtest: a complete synthetic record passes shape checks and unsafe drift is held
+ok 2 - a complete synthetic record passes shape checks and unsafe drift is held
+  ---
+  duration_ms: 0.716541
+  type: 'test'
+  ...
+1..2
+# tests 2
+# suites 0
+# pass 2
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 83.101

@@ -1,18 +1,8 @@
-import { createHash, randomUUID, webcrypto } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import https from 'node:https';
+import { sign } from './signature.mjs';
 
 export const responseCap = 32;
-const signedNames = ['content-type', 'x-event-id', 'x-event-type'];
-
-async function sign(secret, body, headers, timestamp) {
-  const names = signedNames.join(' ');
-  const values = signedNames.map((name) => headers[name]).join('.');
-  const input = Buffer.concat([Buffer.from(`${timestamp}.${names}.${values}.`), body]);
-  const key = await webcrypto.subtle.importKey(
-    'raw', Buffer.from(secret), {name: 'HMAC', hash: 'SHA-256'}, false, ['sign']);
-  const mac = Buffer.from(await webcrypto.subtle.sign('HMAC', key, input)).toString('hex');
-  return `t=${timestamp},h=${names},v1=${mac}`;
-}
 
 function send(url, certificate, body, headers) {
   return new Promise((resolve, reject) => {

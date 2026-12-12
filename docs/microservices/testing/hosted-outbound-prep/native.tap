@@ -1,0 +1,40 @@
+TAP version 13
+# Subtest: signs original bytes with the exact version and bounds the response
+ok 1 - signs original bytes with the exact version and bounds the response
+  ---
+  duration_ms: 14.028625
+  type: 'test'
+  ...
+# Subtest: denied, unavailable, malformed and wrong-version signer results are held before send
+ok 2 - denied, unavailable, malformed and wrong-version signer results are held before send
+  ---
+  duration_ms: 0.850875
+  type: 'test'
+  ...
+# Subtest: foreign scope, changed route, wrong leaf and missing bindings hold without I/O
+ok 3 - foreign scope, changed route, wrong leaf and missing bindings hold without I/O
+  ---
+  duration_ms: 0.22825
+  type: 'test'
+  ...
+# Subtest: a stale lease cannot send, and receiver ambiguity has no settlement
+ok 4 - a stale lease cannot send, and receiver ambiguity has no settlement
+  ---
+  duration_ms: 0.964834
+  type: 'test'
+  ...
+# Subtest: both pinned native verifiers accept canonical secret text for exact JSON and binary
+ok 5 - both pinned native verifiers accept canonical secret text for exact JSON and binary
+  ---
+  duration_ms: 389.901125
+  type: 'test'
+  ...
+1..5
+# tests 5
+# suites 0
+# pass 5
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 493.901459

@@ -1,0 +1,34 @@
+{
+  "profile": "aethersprite-workstream-c-hosted-v1",
+  "candidateCommit": null,
+  "artifacts": {"producerSha256": null, "backgroundSha256": null, "receiverSha256": null},
+  "window": {
+    "testAccountId": null,
+    "zoneId": null,
+    "expiresAt": null,
+    "approvalReceipt": null
+  },
+  "owners": {
+    "provisioner": null,
+    "dispatcher": null,
+    "signerCustodian": null,
+    "receiverOwner": null,
+    "independentVerifier": null
+  },
+  "accountEvidence": {"vpcAndCron": null, "limitsAndBudget": null, "scopedPermissions": null},
+  "origin": {"postgresMajor": 16, "originImageDigest": null, "tunnelId": null, "tcpServiceId": null},
+  "hyperdrive": {
+    "producer": {"id": null, "role": "aethersprite_trial_admit", "cacheDisabled": true},
+    "background": {"id": null, "role": "aethersprite_trial_dispatch", "cacheDisabled": true}
+  },
+  "queue": {"id": null, "cron": "* * * * *", "bindingReadback": null},
+  "receiver": {
+    "serviceId": null, "ipv4": null, "url": null, "port": 443, "tlsVerification": "verify_full",
+    "connectionPolicyReceipt": null
+  },
+  "signer": {
+    "serviceId": null, "ipv4": null, "leafUrl": null, "port": 443, "tlsVerification": "verify_full",
+    "wireKey": "canonical-base64-text", "approvalReceipt": null
+  },
+  "releaseEvidence": {"roleDenials": null, "providerReadback": null, "cleanupOwnerAndRetention": null}
+}
