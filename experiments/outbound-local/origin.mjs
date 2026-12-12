@@ -57,7 +57,7 @@ export async function transaction(pool, run) {
 const summary = 'event_id, event_type_name, payload_content_type, occurred_at, received_at, labels, metadata';
 const eligible = "((state = 'pending' AND due_at <= $1) OR (state = 'leased' AND lease_until <= $1))";
 
-export function origin(pool, clock) {
+export function origin(pool, clock, {leaseMilliseconds = 1_000} = {}) {
   function insertMatched(client, eventId, run) {
     return client.query(`
       WITH matched AS (
@@ -153,24 +153,29 @@ export function origin(pool, clock) {
     return [404, {id: 'NotFound'}];
   }
 
+  async function repairCandidates(limit = 20) {
+    const {rows} = await pool.query(`SELECT attempt.id, outbox.published_at FROM attempt JOIN outbox ON outbox.attempt_id = attempt.id
+      WHERE ${eligible} ORDER BY due_at, id LIMIT $2`, [clock(), limit]);
+    return rows;
+  }
+
   return {
     request,
     async markPublished(id) {
       await pool.query('UPDATE outbox SET published_at = $1 WHERE attempt_id = $2', [clock(), id]);
     },
+    repairCandidates,
     async repair() {
-      const {rows} = await pool.query(`SELECT attempt.id FROM attempt JOIN outbox ON outbox.attempt_id = attempt.id
-        WHERE ${eligible} ORDER BY due_at, id LIMIT 20`, [clock()]);
-      return rows.map(({id}) => id);
+      return (await repairCandidates()).map(({id}) => id);
     },
     async claim(id) {
       const {rows: [row]} = await pool.query(`
         WITH claimed AS (
-          UPDATE attempt SET state = 'leased', lease_until = $1 + 1_000, epoch = epoch + 1
+          UPDATE attempt SET state = 'leased', lease_until = $1 + $3::bigint, epoch = epoch + 1
           WHERE id = $2 AND ${eligible} RETURNING *
         )
         SELECT claimed.*, event.application_id, event.event_type_name, event.payload, event.payload_content_type
-         FROM claimed JOIN event ON event.event_id = claimed.event_id`, [clock(), id]);
+         FROM claimed JOIN event ON event.event_id = claimed.event_id`, [clock(), id, leaseMilliseconds]);
       return row;
     },
     async start(attempt) {

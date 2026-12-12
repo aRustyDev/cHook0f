@@ -2,6 +2,8 @@
 
 Baseline `d271e87d0325b78e50ad81524999db75cf9bc0d0`. This packet prepares one controlled Cloudflare trial for Workstream C. It covers Aethersprite [T01–T04 and T21](../../../design/tasks.md#tasks-and-direct-dependencies). The [merged evaluation](../run/index.md) provides local PostgreSQL, source-pin and SDK evidence. This packet adds a destination-bound dispatch adapter, a signer-to-Hook0 encoding witness, and an offline checker for the redacted candidate record. Hosted execution is blocked.
 
+The follow-up evaluation records the deployable artifacts, revised compatibility pin, local runtime proof and hosted handoff. [Hosted trial build](../hosted-trial-build/index.md)
+
 ## Selected composition
 
 | Component | Configuration for the trial |

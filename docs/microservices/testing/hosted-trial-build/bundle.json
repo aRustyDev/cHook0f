@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "kind": "evaluation",
+  "application_id": "app-aethersprite",
+  "environment": "local",
+  "inputs": [
+    "../hosted-outbound-prep/index.md",
+    "../../../design/tasks.md",
+    "../../../design/worker-dispatch.md",
+    "../../../design/permissions.md"
+  ],
+  "artifacts": ["index.md", "build-hashes.json", "readback.tap", "runtime.tap"]
+}

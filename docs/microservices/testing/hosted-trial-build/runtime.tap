@@ -1,0 +1,47 @@
+TAP version 13
+# Subtest: deployable Worker bundles against scoped PostgreSQL and a controlled HTTPS receiver
+    # Subtest: separate login grants and bounded scoped admission with atomic rollback
+    ok 1 - separate login grants and bounded scoped admission with atomic rollback
+      ---
+      duration_ms: 105.537084
+      type: 'test'
+      ...
+# aethersprite_dispatch { id: '2', epoch: 1, outcome: 'succeeded', settled: true }
+    # Subtest: actual Queue handler delivers byte-exact signed JSON and ignores duplicate hints
+    ok 2 - actual Queue handler delivers byte-exact signed JSON and ignores duplicate hints
+      ---
+      duration_ms: 160.944917
+      type: 'test'
+      ...
+# aethersprite_dispatch { id: '3', epoch: 1, outcome: 'ambiguous', settled: false }
+# aethersprite_dispatch { id: '3', epoch: 2, outcome: 'succeeded', settled: true }
+    # Subtest: independent Cron repairs a lost hint and a lost acknowledgment with one binary effect
+    ok 3 - independent Cron repairs a lost hint and a lost acknowledgment with one binary effect
+      ---
+      duration_ms: 41.858
+      type: 'test'
+      ...
+# aethersprite_dispatch { id: '4', epoch: 1, outcome: 'held', settled: false }
+# aethersprite_dispatch { id: '4', epoch: 2, outcome: 'succeeded', settled: true }
+    # Subtest: an unavailable pinned version leaves the original obligation pending recovery
+    ok 4 - an unavailable pinned version leaves the original obligation pending recovery
+      ---
+      duration_ms: 40.093209
+      type: 'test'
+      ...
+    1..4
+ok 1 - deployable Worker bundles against scoped PostgreSQL and a controlled HTTPS receiver
+  ---
+  duration_ms: 685.663334
+  type: 'test'
+  ...
+1..1
+# tests 5
+# suites 0
+# pass 5
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 893.872708
+# Local PostgreSQL container and scratch directory removed
