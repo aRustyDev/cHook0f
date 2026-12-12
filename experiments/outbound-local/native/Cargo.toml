@@ -1,0 +1,14 @@
+[package]
+name = "aethersprite-hook0-probe"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+chrono = "=0.4.45"
+hook0-client = { path = "hook0/clients/rust" }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"
+tokio = { version = "=1.54.1", features = ["macros", "rt"] }
+url = "=2.5.9"
+uuid = "=1.29.3"
