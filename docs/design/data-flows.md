@@ -38,3 +38,8 @@ In a conditional Deja integration, its publication intent and receipt, Aetherspr
 | IaC state and deployment artifacts | Resource IDs, connection configuration and potentially sensitive credentials or endpoints. | Use restricted encrypted state, avoid secret values in state where possible, rotate exposed versions, inventory backups and verify deletion and access separately. |
 
 Location for each origin, replica, backup, Worker processing, receiver, export and state store is an explicit deployment decision. Queue jurisdiction is fixed at creation and does not establish end-to-end residency. As checked 2026-12-09, [Cloudflare Queue data location](https://developers.cloudflare.com/queues/configuration/data-location/) describes those limits; [Queue limits](https://developers.cloudflare.com/queues/platform/limits/) describes retention and delay limits; [Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/) describes default observability. Account entitlements, actual configured TTLs, processing locations, and provider-side disposal are unverified.
+
+<!-- OBS-v1 -->
+## Worker observability acceptance
+
+Carry opaque correlation across the listed boundaries. Inspect automatic capture, exports and retry links with synthetic markers. Treat diagnostic copies as restricted, with sampled records separate from durable audit. See [Aethersprite OBS-v1](observability.md#task-observe).

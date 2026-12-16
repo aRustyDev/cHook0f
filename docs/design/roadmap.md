@@ -6,7 +6,7 @@ This proposed roadmap derives from the task set at `03b31e65e25daa418f2b51aab080
 
 ## Feature tracks and milestones
 
-| Track | PoC: working | Prototype: observed and refined | MVP: assured and secured | Production: fine-tuned and extended |
+| Track | PoC: working and observed | Prototype: repeat and refine | MVP: assured and secured | Production: fine-tuned and extended |
 | --- | --- | --- | --- | --- |
 | Source and producer API | T01 pins native fixtures; T02 proves hosted scoped atomic admission; T21 witnesses the complete chain. | T05/T06 add scoped auth and byte-exact match/admission; T10/T11 verify history, replay and integrated clients. | T13 enforces per-application admission/fan-out bounds; T16 measures pilot. | T17–T20 protect migration, recovery and guarded rollout. |
 | Private administration and controls | T02/T03 use isolated scope, filter and receiver approvals. | T08/T11 exercise fixture generation and send-start controls. | T12 replaces fixture seeding; T13 validates approval, credentials, pause and cancellation. | T19 transfers operated identity, credentials and controls; T20 accepts live obligations. |
@@ -57,3 +57,8 @@ Each stage has an independently provisioned environment, with the following shar
 Deja is optional and independent of the synthetic slice. Before integration, agree schema, identity, stable ID, exact bytes, versioned digest, scoped credential, authorization, ordering, replay and retention. Deja owns publication receipt, Aethersprite owns admission receipt and receiver owns effect receipt. After ambiguous admission the API provides a separately authorized scoped read and the producer compares original bytes or agreed digest; mismatch is conflict. Route, response, digest and both contract owners remain open. Native SDK same-owner retry is a separate contract and a duplicate response alone proves no byte equality.
 
 T01 is blocked until retrievable pinned source and native fixtures are established. Hosted transaction/permissions and Queue cadence first affect T02/T04; outbound connection enforcement first affects T03 and broader pilot T13; production origin durability, exclusive authority and provider deletion evidence gate T17/T18/T20. Account, cost, thresholds and all owners remain unassigned. Rust/Wasm requires parity plus measured whole-path benefit or agreed resource need; publisher/signer split requires independent isolation/recovery proof; broad transport, dashboard and legacy import remain deferred. Record each decision, owner and evidence before lifting its hold; do not treat a planned alternative as a qualified guarantee.
+
+<!-- OBS-v1 -->
+## Worker observability acceptance
+
+Require the Observed checkpoint for each working slice before refinement and at each stage exit. Schedule isolated hosted observation at first deployment and by Prototype exit for serving Workers. Keep pilot and release gates separate. See [Aethersprite OBS-v1](observability.md#task-observe).

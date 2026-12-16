@@ -64,3 +64,8 @@ T01/T02 can run independently; integrated PoC exit additionally requires T21 aft
 Use small **working** slices (T01–T04), then **observed** behavior and **refined** integrated operation (T05–T11), **assured** controls and **secured** isolated pilot (T12–T16), followed by measured **fine-tuning** and guarded **extension** only after recovery, migration and release proof (T17–T20). These are evidence steps, not claims that every improvement is deferred until Production. T16 establishes baseline thresholds; any tuning must preserve all correctness and security fixtures.
 
 W-001 source and native parity is open; T01 is blocked until accessible pins/fixtures. Hosted permissions/transactions first gate T02/T04; connection-time destination enforcement gates T03/T13; independently synchronous acknowledged-write protection and exclusive recovery gate T17/T18/T20. Owner, account, budget and deletion proof remain open. Hold or narrow the affected capability rather than implying a provider guarantee. W-020 must preserve one writer and sender through rollback and transfer the live deployment, credentials, runbooks and all durable obligations to an accepting operator. Rust/Wasm is optional only after parity and paired whole-path benefit or agreed resource need; broader transport, upstream dashboard, import and publisher/signer split remain separately scoped extensions.
+
+<!-- OBS-v1 -->
+## Worker observability acceptance
+
+For each applicable task, add the matching role check after working behavior and before refinement. Include independent evidence of success, fault, recovery, signal safety and cleanup. A failed observation holds the affected path. See [Aethersprite OBS-v1](observability.md#task-observe).
