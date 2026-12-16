@@ -1,0 +1,22 @@
+-- Snapshot of the pre-retry e82a811 fixture schema for upgrade testing only.
+CREATE SEQUENCE mlflow_hint_order;
+CREATE TABLE mlflow_policy (
+  scope text NOT NULL, subscriber text NOT NULL, revision integer NOT NULL,
+  enabled boolean NOT NULL, receiver text, signing_key_ref text, PRIMARY KEY (scope, subscriber)
+);
+CREATE TABLE mlflow_delivery (
+  id text PRIMARY KEY, scope text NOT NULL, subscriber text NOT NULL,
+  revision integer NOT NULL, body bytea NOT NULL, timestamp bigint NOT NULL,
+  signing_key_ref text, outcome text NOT NULL DEFAULT 'pending',
+  epoch integer NOT NULL DEFAULT 0, lease_until bigint NOT NULL DEFAULT 0,
+  started_epoch integer NOT NULL DEFAULT 0,
+  attempts integer NOT NULL DEFAULT 0, due_at bigint NOT NULL DEFAULT 0,
+  hint_after bigint NOT NULL DEFAULT 0, hint_order bigint NOT NULL DEFAULT nextval('mlflow_hint_order'),
+  dispatch boolean NOT NULL DEFAULT false,
+  FOREIGN KEY (scope, subscriber) REFERENCES mlflow_policy(scope, subscriber)
+);
+CREATE TABLE mlflow_replay (
+  scope text NOT NULL, original_id text NOT NULL REFERENCES mlflow_delivery(id),
+  command text NOT NULL, delivery_id text NOT NULL UNIQUE REFERENCES mlflow_delivery(id),
+  actor text NOT NULL, PRIMARY KEY(scope,original_id,command)
+);

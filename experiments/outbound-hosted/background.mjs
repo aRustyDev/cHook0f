@@ -1,5 +1,6 @@
-import { withOrigin } from './database.mjs';
+import { withOrigin, withMlflow } from './database.mjs';
 import { dispatch } from './dispatch.mjs';
+import { dispatchMlflow } from './mlflow-dispatch.mjs';
 
 const canonicalAttempt = /^[1-9][0-9]{0,18}$/;
 const scanLimit = 4;
@@ -21,6 +22,21 @@ function dispatchAttempt(id, env) {
 export default {
   async queue(batch, env) {
     for (const message of batch.messages) {
+      if (env.MLFLOW_LOCAL_FIXTURE === '1' && typeof message.body?.mlflowDeliveryId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(message.body.mlflowDeliveryId)) {
+        try {
+          const id = message.body.mlflowDeliveryId;
+          const result = await withMlflow(env.ORIGIN,async store => {
+            const now = Math.floor(Date.now()/1000);
+            const attempt = await store.claim(env.MLFLOW_SCOPE,id,now,now+30);
+            if (!attempt) return {outcome:(await store.get(env.MLFLOW_SCOPE,id))?.outcome, terminal:true};
+            return dispatchMlflow({store,attempt,env,clock:Date.now});
+          });
+          if ((result.terminal && ['success','failed','exhausted'].includes(result.outcome)) ||
+              (result.settled && ['success','failed','pending'].includes(result.outcome))) message.ack();
+          else message.retry();
+        } catch { message.retry(); }
+        continue;
+      }
       const id = message.body?.attemptId;
       if (typeof id !== 'string' || !canonicalAttempt.test(id) || BigInt(id) > 9223372036854775807n) {
         message.ack();
@@ -35,6 +51,17 @@ export default {
     }
   },
   async scheduled(_controller, env) {
+    if (env.MLFLOW_LOCAL_FIXTURE === '1') {
+      const now = Math.floor(Date.now()/1000);
+      const due = await withMlflow(env.ORIGIN,store=>store.due(env.MLFLOW_SCOPE,now,scanLimit));
+      for (const row of due) {
+        try { await env.HINTS.send({mlflowDeliveryId:row.id}); }
+        catch {
+          await withMlflow(env.ORIGIN,store=>store.releaseHint(env.MLFLOW_SCOPE,row.id,now));
+          console.warn('mlflow_hint_unconfirmed');
+        }
+      }
+    }
     const candidates = await withOrigin(env.ORIGIN, (store) => store.repairCandidates(scanLimit));
     for (const {id, published_at: publishedAt} of candidates) {
       if (publishedAt === null) {

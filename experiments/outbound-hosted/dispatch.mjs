@@ -36,7 +36,7 @@ async function boundedBody(response, limit) {
   }
 }
 
-async function readSigningKey(binding, url, token, version) {
+export async function readSigningKey(binding, url, token, version) {
   url.searchParams.set('version', String(version));
   try {
     const response = await binding.fetch(url.href, {

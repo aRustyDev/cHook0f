@@ -1,0 +1,57 @@
+name: MLflow local transport fixtures
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  local:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - run: node --test experiments/outbound-hosted/mlflow-profile.test.mjs experiments/outbound-hosted/mlflow-local-sender.test.mjs experiments/outbound-hosted/mlflow-retry.test.mjs experiments/outbound-hosted/dispatch.test.mjs
+  worker-entrypoints:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: fixture
+          POSTGRES_PASSWORD: synthetic-local-password
+          POSTGRES_DB: fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U fixture -d fixture"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install locked dependencies
+        working-directory: experiments/outbound-hosted
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Exercise producer and background entrypoints
+        working-directory: experiments/outbound-hosted
+        env:
+          TENJIN_R2_LIVE: '0'
+          LOCAL_POSTGRES_URL: postgresql://fixture:synthetic-local-password@127.0.0.1:5432/fixture
+        run: |
+          node mlflow-worker-fixture.mjs
+          node mlflow-dlq-provider-fixture.mjs
