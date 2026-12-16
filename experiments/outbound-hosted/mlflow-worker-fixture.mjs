@@ -48,7 +48,7 @@ try {
     PRODUCER_TOKEN_A:token,PRODUCER_TOKEN_B:tokenB,MLFLOW_LOCAL_FIXTURE:'1',MLFLOW_SCOPE:scope,
     MLFLOW_RECEIVER_URL:receiver,MLFLOW_SIGNER_URL:signerUrl,MLFLOW_SIGNER_REF:'signing-key',MLFLOW_SIGNER_VERSION:'1',SIGNER_TOKEN:'synthetic',MLFLOW_REPLAY_TOKEN:'c'.repeat(43),
     HINTS:{async send(message){hints.push(message);}},
-    RECEIVER:{async fetch(url,init){ received.push({url,headers:init.headers,body:Buffer.from(init.body)}); const throttled=init.headers['x-mlflow-delivery-id']==='throttle' && received.filter(r=>r.headers['x-mlflow-delivery-id']==='throttle').length===1; return new Response(null,throttled?{status:429,headers:{'Retry-After':'18'}}:{status:204}); }},
+    RECEIVER:{async fetch(url,init){ received.push({url,headers:init.headers,body:Buffer.from(init.body)}); const id=init.headers['x-mlflow-delivery-id'], tries=received.filter(r=>r.headers['x-mlflow-delivery-id']===id).length; if(id==='ambiguous' && tries===1) throw Error('receiver effect before response loss'); return new Response(null,id==='throttle' && tries===1?{status:429,headers:{'Retry-After':'18'}}:{status:204}); }},
     SIGNER:{async fetch(){ return signerDeny.value ? new Response(null,{status:404}) : Response.json({data:{metadata:{version:1},data:{key:signingKey}}},{headers:{'cache-control':'no-store'}}); }}};
   await client.query('INSERT INTO mlflow_policy(scope,subscriber,revision,enabled,receiver,signing_key_ref) VALUES ($1,$2,1,true,$3,$4),($1,$5,1,true,$3,NULL)',[scope,'a',receiver,'signing-key','b']);
   const body = Buffer.from('{"entity":"registered_model"}');
@@ -132,6 +132,21 @@ try {
   await background.scheduled({},env); assert.equal(hints.filter(h=>h.mlflowDeliveryId==='throttle').length,1);
   assert.deepEqual(await send('throttle'),{ack:1,retry:0});
   assert.equal((await client.query("SELECT outcome FROM mlflow_delivery WHERE id='throttle'")).rows[0].outcome,'success');
+  const ambiguous={id:'ambiguous',subscriber:'a',revision:2,timestamp:1,body:body.toString('base64'),signingKeyRef:'signing-key'};
+  assert.equal((await post(ambiguous)).status,200);
+  const ambiguousBefore=Math.floor(Date.now()/1000), savedRandom=Math.random; Math.random=()=>0.5;
+  try {assert.deepEqual(await send('ambiguous'),{ack:1,retry:0});} finally {Math.random=savedRandom;}
+  const ambiguousAfter=Math.floor(Date.now()/1000);
+  row=(await client.query("SELECT outcome,last_result,due_at FROM mlflow_delivery WHERE id='ambiguous'")).rows[0];
+  assert.equal(row.outcome,'pending'); assert.equal(row.last_result,'ambiguous');
+  assert.ok(Number(row.due_at)>=ambiguousBefore+3 && Number(row.due_at)<=ambiguousAfter+3);
+  assert.deepEqual(await send('ambiguous'),{ack:0,retry:1});
+  assert.equal(received.filter(r=>r.headers['x-mlflow-delivery-id']==='ambiguous').length,1);
+  await client.query("UPDATE mlflow_delivery SET due_at=0 WHERE id='ambiguous'");
+  assert.deepEqual(await send('ambiguous'),{ack:1,retry:0});
+  assert.equal(received.filter(r=>r.headers['x-mlflow-delivery-id']==='ambiguous').length,2);
+  row=(await client.query("SELECT outcome,last_result FROM mlflow_delivery WHERE id='ambiguous'")).rows[0];
+  assert.deepEqual(row,{outcome:'success',last_result:'success'});
   const store=mlflowStore(client), dead={id:'dlq',subscriber:'a',revision:2,body,timestamp:1,signingKeyRef:'signing-key'};
   await store.admit(scope,dead);
   const first=await store.claim(scope,'dlq',100,110); await store.start(scope,'dlq',first.epoch,101);

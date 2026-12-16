@@ -26,13 +26,20 @@ export async function dispatchMlflow({store,attempt,env,clock,random=Math.random
     const headers = mlflowHeaders({deliveryId:started.id,timestamp:Math.floor(clock()/1000),payload:started.body,key:key?.toString('utf8') ?? null});
     let response;
     try { response = await env.RECEIVER.fetch(receiver.href,{method:'POST',headers,body:started.body,redirect:'manual',signal:AbortSignal.timeout(3000)}); }
-    catch { return {outcome:'ambiguous'}; }
+    catch {
+      // The receiver may already have applied the effect. Keep the delivery
+      // ID stable and persist a fenced ambiguous receipt before acknowledging.
+      const now = Math.floor(clock()/1000);
+      const delay = retryDelay({attempts:started.attempts,status:500,retryAfter:null,now,random});
+      const settled = await store.settle(env.MLFLOW_SCOPE,attempt.id,attempt.epoch,now,'pending',delay,'ambiguous');
+      return {outcome:'pending',settled,ambiguous:true};
+    }
     await response.body?.cancel();
     const outcome = response.status >= 200 && response.status < 300 ? 'success' : response.status === 429 || response.status >= 500 ? 'pending' : 'failed';
     const now = Math.floor(clock()/1000);
     const delay = outcome === 'pending' ? retryDelay({attempts:started.attempts,status:response.status,
       retryAfter:response.headers.get('retry-after'),now,random}) : null;
-    const settled = await store.settle(env.MLFLOW_SCOPE,attempt.id,attempt.epoch,now,outcome,delay);
+    const settled = await store.settle(env.MLFLOW_SCOPE,attempt.id,attempt.epoch,now,outcome,delay,outcome === 'pending' ? 'retryable_http' : outcome);
     return {outcome,settled,status:response.status};
   } finally { key?.fill(0); }
 }

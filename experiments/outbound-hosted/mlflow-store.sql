@@ -7,7 +7,7 @@ CREATE TABLE mlflow_policy (
 CREATE TABLE mlflow_delivery (
   id text PRIMARY KEY, scope text NOT NULL, subscriber text NOT NULL,
   revision integer NOT NULL, body bytea NOT NULL, timestamp bigint NOT NULL,
-  signing_key_ref text, outcome text NOT NULL DEFAULT 'pending',
+  signing_key_ref text, outcome text NOT NULL DEFAULT 'pending', last_result text,
   epoch integer NOT NULL DEFAULT 0, lease_until bigint NOT NULL DEFAULT 0,
   started_epoch integer NOT NULL DEFAULT 0,
   attempts integer NOT NULL DEFAULT 0, due_at bigint NOT NULL DEFAULT 0,

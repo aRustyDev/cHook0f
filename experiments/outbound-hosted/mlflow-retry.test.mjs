@@ -34,5 +34,15 @@ test('the Worker sender persists the chosen delay with the current fenced attemp
   const env={MLFLOW_SCOPE:'scope',MLFLOW_RECEIVER_URL:receiver,
     RECEIVER:{async fetch(){return new Response(null,{status:429,headers:{'Retry-After':'12'}});}}};
   assert.deepEqual(await dispatchMlflow({store,attempt,env,clock:()=>now*1000,random:()=>0.5}),{outcome:'pending',settled:true,status:429});
-  assert.deepEqual(settlement,['scope','fixture',3,now,'pending',12]);
+  assert.deepEqual(settlement,['scope','fixture',3,now,'pending',12,'retryable_http']);
+});
+test('a lost response persists an ambiguous fenced retry with the same delivery identity',async()=>{
+  const receiver='https://mlflow-receiver.example.invalid/fixture';
+  const attempt={id:'fixture',epoch:3,signing_key_ref:null};
+  let settlement;
+  const store={async start(){return {...attempt,attempts:1,body:Buffer.from('{}'),policy_receiver:receiver,policy_key_ref:null};},
+    async settle(...args){settlement=args;return true;}};
+  const env={MLFLOW_SCOPE:'scope',MLFLOW_RECEIVER_URL:receiver,RECEIVER:{async fetch(){throw Error('response lost');}}};
+  assert.deepEqual(await dispatchMlflow({store,attempt,env,clock:()=>now*1000,random:()=>0.5}),{outcome:'pending',settled:true,ambiguous:true});
+  assert.deepEqual(settlement,['scope','fixture',3,now,'pending',3,'ambiguous']);
 });
