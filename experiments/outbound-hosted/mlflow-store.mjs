@@ -38,10 +38,13 @@ export function mlflowStore(db) {
       if (!identifier.test(id ?? '') || !Number.isSafeInteger(epoch) || epoch < 1 || !Number.isSafeInteger(now) || !['success','failed','pending'].includes(outcome)) throw TypeError('invalid settlement');
       if (delay !== null && (!Number.isSafeInteger(delay) || delay < 0 || delay > 60 || outcome !== 'pending')) throw TypeError('invalid retry delay');
       if (resultClass !== null && !((outcome === 'pending' && ['ambiguous','retryable_http'].includes(resultClass)) || (outcome !== 'pending' && resultClass === outcome))) throw TypeError('invalid result class');
-      const {rowCount} = await db.query(`UPDATE mlflow_delivery SET outcome=$5,lease_until=0,
+      const {rowCount} = await db.query(`WITH updated AS (UPDATE mlflow_delivery SET outcome=$5,lease_until=0,
         last_result=COALESCE($7,last_result),
         due_at=CASE WHEN $5='pending' THEN $4 + COALESCE($6::int, LEAST(60, 1 << LEAST(attempts,5))) ELSE due_at END
-        WHERE scope=$1 AND id=$2 AND epoch=$3 AND started_epoch=epoch AND lease_until>$4 AND outcome='pending'`,[scope,id,epoch,now,outcome,delay,resultClass]);
+        WHERE scope=$1 AND id=$2 AND epoch=$3 AND started_epoch=epoch AND lease_until>$4 AND outcome='pending'
+        RETURNING id,epoch,due_at)
+        INSERT INTO mlflow_attempt_receipt(delivery_id,epoch,outcome,result_class,recorded_at,retry_delay)
+        SELECT id,epoch,$5,COALESCE($7,'unclassified'),$4,CASE WHEN $5='pending' THEN due_at-$4 ELSE NULL END FROM updated`,[scope,id,epoch,now,outcome,delay,resultClass]);
       return rowCount === 1;
     },
     async start(scope,id,epoch,now) {
@@ -98,8 +101,10 @@ export function mlflowStore(db) {
     async deadLetter(scope,id,epoch,now) {
       requireScope(scope);
       if (!identifier.test(id ?? '') || !Number.isSafeInteger(epoch) || epoch<1 || !Number.isSafeInteger(now)) throw TypeError('invalid dead-letter claim');
-      const {rowCount}=await db.query(`UPDATE mlflow_delivery SET outcome='exhausted',lease_until=0
-        WHERE scope=$1 AND id=$2 AND epoch=$3 AND started_epoch=epoch AND lease_until>$4 AND outcome='pending'`,[scope,id,epoch,now]);
+      const {rowCount}=await db.query(`WITH updated AS (UPDATE mlflow_delivery SET outcome='exhausted',lease_until=0
+        WHERE scope=$1 AND id=$2 AND epoch=$3 AND started_epoch=epoch AND lease_until>$4 AND outcome='pending' RETURNING id,epoch)
+        INSERT INTO mlflow_attempt_receipt(delivery_id,epoch,outcome,result_class,recorded_at)
+        SELECT id,epoch,'exhausted','exhausted',$4 FROM updated`,[scope,id,epoch,now]);
       return rowCount===1;
     },
     async replay(scope,originalId,command) {

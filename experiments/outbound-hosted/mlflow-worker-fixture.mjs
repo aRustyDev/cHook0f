@@ -31,6 +31,41 @@ try {
   const receiver = 'https://mlflow-receiver.example.invalid/fixture';
   const signerUrl = 'https://mlflow-signer.example.invalid/v1/secret/data/fixture/key';
   const signingKey = Buffer.alloc(32,17).toString('base64');
+  // Exercise the actual previous fixture schema, plus a variant with a
+  // pre-existing last_result, and ensure the idempotent upgrade preserves it.
+  for (const variant of ['pre-retry','unattributed','sparse']) {
+    const hadLastResult=variant==='unattributed';
+    const legacy='legacy_'+randomUUID().replaceAll('-','');
+    await client.query(`CREATE SCHEMA ${legacy}`);
+    try {
+      await client.query(`SET search_path TO ${legacy}`);
+      await client.query(readFileSync(new URL('./mlflow-legacy-schema.sql',import.meta.url),'utf8'));
+      if(variant==='sparse') {
+        await client.query('DROP TABLE mlflow_replay');
+        await client.query('ALTER TABLE mlflow_delivery DROP COLUMN epoch, DROP COLUMN lease_until, DROP COLUMN started_epoch, DROP COLUMN attempts, DROP COLUMN due_at, DROP COLUMN hint_after, DROP COLUMN hint_order, DROP COLUMN dispatch');
+        await client.query('DROP SEQUENCE mlflow_hint_order');
+      }
+      if(hadLastResult) await client.query('ALTER TABLE mlflow_delivery ADD COLUMN last_result text');
+      await client.query("INSERT INTO mlflow_policy(scope,subscriber,revision,enabled) VALUES ($1,'legacy',1,true)",[scope]);
+      await client.query("INSERT INTO mlflow_delivery(id,scope,subscriber,revision,body,timestamp) VALUES ('legacy',$1,'legacy',1,'{}',1)",[scope]);
+      if(hadLastResult) await client.query("UPDATE mlflow_delivery SET last_result='ambiguous' WHERE id='legacy'");
+      const upgrade=readFileSync(new URL('./mlflow-fixture-upgrade.sql',import.meta.url),'utf8');
+      await client.query(upgrade); await client.query(upgrade);
+      let legacyRows=await client.query('SELECT * FROM mlflow_legacy_result');
+      assert.equal(legacyRows.rows.length,hadLastResult?1:0);
+      if(hadLastResult) assert.deepEqual(legacyRows.rows[0],{delivery_id:'legacy',outcome:'pending',result_class:'ambiguous'});
+      const oldStore=mlflowStore(client);
+      const claim=await oldStore.claim(scope,'legacy',100,110);
+      await oldStore.start(scope,'legacy',claim.epoch,101);
+      assert.equal(await oldStore.settle(scope,'legacy',claim.epoch,102,'success',null,'success'),true);
+      assert.equal((await client.query('SELECT count(*)::int n FROM mlflow_attempt_receipt')).rows[0].n,1);
+      await client.query(upgrade);
+      legacyRows=await client.query('SELECT * FROM mlflow_legacy_result');
+      assert.equal(legacyRows.rows.length,hadLastResult?1:0);
+      if(hadLastResult) assert.equal(legacyRows.rows[0].result_class,'ambiguous');
+    } catch(error) {await client.query('ROLLBACK').catch(()=>{});throw error;}
+    finally {await client.query(`SET search_path TO ${schema}`);await client.query(`DROP SCHEMA ${legacy} CASCADE`);}
+  }
   // Reproduce the earlier fixture schema and test upgrade above its high-water.
   await client.query("ALTER TABLE mlflow_delivery ALTER COLUMN hint_order SET DEFAULT 0");
   await client.query("INSERT INTO mlflow_policy(scope,subscriber,revision,enabled) VALUES ($1,'upgrade',1,true)",[scope]);
@@ -147,6 +182,25 @@ try {
   assert.equal(received.filter(r=>r.headers['x-mlflow-delivery-id']==='ambiguous').length,2);
   row=(await client.query("SELECT outcome,last_result FROM mlflow_delivery WHERE id='ambiguous'")).rows[0];
   assert.deepEqual(row,{outcome:'success',last_result:'success'});
+  let history=await client.query("SELECT epoch,outcome,result_class,retry_delay::int FROM mlflow_attempt_receipt WHERE delivery_id='ambiguous' ORDER BY epoch");
+  assert.deepEqual(history.rows,[{epoch:1,outcome:'pending',result_class:'ambiguous',retry_delay:3},
+    {epoch:2,outcome:'success',result_class:'success',retry_delay:null}]);
+  const ambiguousReplay=await (await replay({id:'ambiguous',command:'preserve-history'})).json();
+  assert.ok(ambiguousReplay.id && ambiguousReplay.id!=='ambiguous');
+  assert.equal((await client.query('SELECT original_id FROM mlflow_replay WHERE delivery_id=$1',[ambiguousReplay.id])).rows[0].original_id,'ambiguous');
+  history=await client.query("SELECT epoch,outcome,result_class,retry_delay::int FROM mlflow_attempt_receipt WHERE delivery_id='ambiguous' ORDER BY epoch");
+  assert.deepEqual(history.rows,[{epoch:1,outcome:'pending',result_class:'ambiguous',retry_delay:3},
+    {epoch:2,outcome:'success',result_class:'success',retry_delay:null}]);
+  // A conflicting receipt makes the entire settlement fail atomically.
+  const atomic=mlflowStore(client);
+  await atomic.admit(scope,{id:'atomic',subscriber:'a',revision:2,body,timestamp:1,signingKeyRef:'signing-key'});
+  const atomicClaim=await atomic.claim(scope,'atomic',100,110);
+  await atomic.start(scope,'atomic',atomicClaim.epoch,101);
+  await client.query("INSERT INTO mlflow_attempt_receipt(delivery_id,epoch,outcome,result_class,recorded_at) VALUES ('atomic',$1,'pending','injected',101)",[atomicClaim.epoch]);
+  await assert.rejects(()=>atomic.settle(scope,'atomic',atomicClaim.epoch,102,'success',null,'success'));
+  assert.equal((await client.query("SELECT outcome FROM mlflow_delivery WHERE id='atomic'")).rows[0].outcome,'pending');
+  await client.query("DELETE FROM mlflow_attempt_receipt WHERE delivery_id='atomic'");
+  assert.equal(await atomic.settle(scope,'atomic',atomicClaim.epoch,102,'success',null,'success'),true);
   const store=mlflowStore(client), dead={id:'dlq',subscriber:'a',revision:2,body,timestamp:1,signingKeyRef:'signing-key'};
   await store.admit(scope,dead);
   const first=await store.claim(scope,'dlq',100,110); await store.start(scope,'dlq',first.epoch,101);
