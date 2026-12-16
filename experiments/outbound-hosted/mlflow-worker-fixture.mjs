@@ -7,6 +7,7 @@ import pg from 'pg';
 import producer from './producer.mjs';
 import background from './background.mjs';
 import {mlflowStore} from './mlflow-store.mjs';
+import {dispatchMlflow} from './mlflow-dispatch.mjs';
 
 if (process.env.TENJIN_R2_LIVE !== '0' || !process.env.LOCAL_POSTGRES_URL) throw Error('local fixture settings required');
 const target = new URL(process.env.LOCAL_POSTGRES_URL);
@@ -31,6 +32,17 @@ try {
   const receiver = 'https://mlflow-receiver.example.invalid/fixture';
   const signerUrl = 'https://mlflow-signer.example.invalid/v1/secret/data/fixture/key';
   const signingKey = Buffer.alloc(32,17).toString('base64');
+  // A previous deployment has no trustworthy start record for an in-flight attempt.
+  await client.query('DROP TABLE mlflow_attempt_start');
+  await client.query("INSERT INTO mlflow_policy(scope,subscriber,revision,enabled) VALUES ($1,'pre-start',1,true)",[scope]);
+  await client.query("INSERT INTO mlflow_delivery(id,scope,subscriber,revision,body,timestamp,epoch,started_epoch,lease_until) VALUES ('pre-start',$1,'pre-start',1,'{}',1,1,1,110)",[scope]);
+  const fullUpgrade=readFileSync(new URL('./mlflow-fixture-upgrade.sql',import.meta.url),'utf8');
+  await client.query(fullUpgrade); await client.query(fullUpgrade);
+  assert.equal((await client.query("SELECT count(*)::int n FROM mlflow_attempt_start WHERE delivery_id='pre-start'")).rows[0].n,0);
+  const oldFlight=mlflowStore(client), oldClaim=await oldFlight.claim(scope,'pre-start',110,130);
+  await oldFlight.start(scope,'pre-start',oldClaim.epoch,111);
+  assert.deepEqual((await client.query("SELECT epoch,started_at::int FROM mlflow_attempt_start WHERE delivery_id='pre-start'")).rows,[{epoch:2,started_at:111}]);
+  assert.equal(await oldFlight.settle(scope,'pre-start',oldClaim.epoch,112,'success',null,'success'),true);
   // Exercise the actual previous fixture schema, plus a variant with a
   // pre-existing last_result, and ensure the idempotent upgrade preserves it.
   for (const variant of ['pre-retry','unattributed','sparse']) {
@@ -201,6 +213,31 @@ try {
   assert.equal((await client.query("SELECT outcome FROM mlflow_delivery WHERE id='atomic'")).rows[0].outcome,'pending');
   await client.query("DELETE FROM mlflow_attempt_receipt WHERE delivery_id='atomic'");
   assert.equal(await atomic.settle(scope,'atomic',atomicClaim.epoch,102,'success',null,'success'),true);
+  // The start record and claim transition must commit together.
+  await atomic.admit(scope,{id:'atomic-start',subscriber:'a',revision:2,body,timestamp:1,signingKeyRef:'signing-key'});
+  const atomicStartClaim=await atomic.claim(scope,'atomic-start',100,110);
+  await client.query("INSERT INTO mlflow_attempt_start VALUES ('atomic-start',$1,101)",[atomicStartClaim.epoch]);
+  await assert.rejects(()=>atomic.start(scope,'atomic-start',atomicStartClaim.epoch,101));
+  assert.deepEqual((await client.query("SELECT started_epoch,attempts FROM mlflow_delivery WHERE id='atomic-start'")).rows[0],{started_epoch:0,attempts:0});
+  await client.query("DELETE FROM mlflow_attempt_start WHERE delivery_id='atomic-start'");
+  await atomic.start(scope,'atomic-start',atomicStartClaim.epoch,101);
+  assert.equal(await atomic.settle(scope,'atomic-start',atomicStartClaim.epoch,102,'success',null,'success'),true);
+  // Receiver sees an effect, then the worker dies before persisting outcome.
+  const crash={id:'crash-effect',subscriber:'a',revision:2,body,timestamp:1,signingKeyRef:'signing-key'};
+  await atomic.admit(scope,crash);
+  const crashed=await atomic.claim(scope,crash.id,100,110);
+  const interrupted={...atomic,async settle(){throw Error('injected crash before settlement');}};
+  await assert.rejects(()=>dispatchMlflow({store:interrupted,attempt:crashed,env,clock:()=>101000,random:()=>0}),/injected crash/);
+  assert.equal(received.filter(r=>r.headers['x-mlflow-delivery-id']===crash.id).length,1);
+  assert.deepEqual((await client.query("SELECT epoch,started_at::int FROM mlflow_attempt_start WHERE delivery_id='crash-effect' ORDER BY epoch")).rows,[{epoch:1,started_at:101}]);
+  assert.equal((await client.query("SELECT count(*)::int n FROM mlflow_attempt_receipt WHERE delivery_id='crash-effect'")).rows[0].n,0);
+  assert.equal(await atomic.claim(scope,crash.id,109,130),null);
+  const takeover=await atomic.claim(scope,crash.id,110,130);
+  assert.equal(await atomic.settle(scope,crash.id,crashed.epoch,111,'success',null,'success'),false);
+  assert.deepEqual(await dispatchMlflow({store:atomic,attempt:takeover,env,clock:()=>111000,random:()=>0}),{outcome:'success',settled:true,status:204});
+  assert.equal(received.filter(r=>r.headers['x-mlflow-delivery-id']===crash.id).length,2);
+  assert.deepEqual((await client.query("SELECT s.epoch,s.started_at::int,r.result_class FROM mlflow_attempt_start s LEFT JOIN mlflow_attempt_receipt r USING(delivery_id,epoch) WHERE s.delivery_id='crash-effect' ORDER BY s.epoch")).rows,
+    [{epoch:1,started_at:101,result_class:null},{epoch:2,started_at:111,result_class:'success'}]);
   const store=mlflowStore(client), dead={id:'dlq',subscriber:'a',revision:2,body,timestamp:1,signingKeyRef:'signing-key'};
   await store.admit(scope,dead);
   const first=await store.claim(scope,'dlq',100,110); await store.start(scope,'dlq',first.epoch,101);

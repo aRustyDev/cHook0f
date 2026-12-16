@@ -25,6 +25,10 @@ CREATE TABLE mlflow_attempt_receipt (
   outcome text NOT NULL, result_class text NOT NULL, recorded_at bigint NOT NULL,
   retry_delay bigint, PRIMARY KEY(delivery_id,epoch)
 );
+CREATE TABLE mlflow_attempt_start (
+  delivery_id text NOT NULL REFERENCES mlflow_delivery(id), epoch integer NOT NULL,
+  started_at bigint NOT NULL, PRIMARY KEY(delivery_id,epoch)
+);
 CREATE TABLE mlflow_legacy_result (
   delivery_id text PRIMARY KEY REFERENCES mlflow_delivery(id),
   outcome text NOT NULL, result_class text NOT NULL

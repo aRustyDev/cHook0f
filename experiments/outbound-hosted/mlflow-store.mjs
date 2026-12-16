@@ -61,6 +61,7 @@ export function mlflowStore(db) {
           ({rows:[row]} = await db.query(`UPDATE mlflow_delivery SET started_epoch=epoch, attempts=attempts+1
             WHERE scope=$1 AND id=$2 AND epoch=$3 AND lease_until>$4 AND outcome='pending'
               AND started_epoch<epoch AND revision=$5 RETURNING *`,[scope,id,epoch,now,policy.revision]));
+          if (row) await db.query('INSERT INTO mlflow_attempt_start(delivery_id,epoch,started_at) VALUES ($1,$2,$3)',[id,epoch,now]);
         }
         await db.query('COMMIT');
         return row ? {...row,policy_receiver:policy.receiver,policy_key_ref:policy.policy_key_ref} : null;
