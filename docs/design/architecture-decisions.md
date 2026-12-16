@@ -63,3 +63,8 @@ This register records design-corpus decisions at `826c6583d2d380a4001a6a55147894
 ## Historical evidence and conflict handling
 
 The draft source assessment's recheck claim conflicts with the source index's failed retrieval; neither draft hashes nor a proposed fixture resolves W-001. Historical forward/backward drafts and earlier review status are preserved as historical records; the run journal supplies exact candidate provenance and review verdicts. The [reconciled stage plan](stage-plan.md) and these bounded decisions govern current proposed work, subject to independent review. Source parity, hosted behavior, account access, destination controls, production recovery and deletion remain open until their named evidence and accepting owner exist. Future contradictory evidence triggers an explicit decision amendment or supersession, not an implicit claim that historical review established the new property.
+
+<!-- OBS-v1 -->
+## Worker observability acceptance
+
+OBS-v1 is the portfolio development requirement. Retain stronger service-specific restrictions. Any prohibited signal needs a reviewed alternative with an owner, test receipt and review trigger. Existing proposed sink and release decisions keep their status. See [Aethersprite OBS-v1](observability.md#dec-obs-v1).
