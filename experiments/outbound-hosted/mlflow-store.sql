@@ -9,6 +9,12 @@ CREATE TABLE mlflow_delivery (
   signing_key_ref text, outcome text NOT NULL DEFAULT 'pending',
   epoch integer NOT NULL DEFAULT 0, lease_until bigint NOT NULL DEFAULT 0,
   started_epoch integer NOT NULL DEFAULT 0,
+  attempts integer NOT NULL DEFAULT 0, due_at bigint NOT NULL DEFAULT 0,
   dispatch boolean NOT NULL DEFAULT false,
   FOREIGN KEY (scope, subscriber) REFERENCES mlflow_policy(scope, subscriber)
+);
+CREATE TABLE mlflow_replay (
+  scope text NOT NULL, original_id text NOT NULL REFERENCES mlflow_delivery(id),
+  command text NOT NULL, delivery_id text NOT NULL UNIQUE REFERENCES mlflow_delivery(id),
+  actor text NOT NULL, PRIMARY KEY(scope,original_id,command)
 );

@@ -126,8 +126,9 @@ try {
   const retryReceiver = receiver.replace('/receiver','/retry');
   const firstRetry = await store.claim('scope',throttled.id,140,150);
   assert.deepEqual(await sendLocal({store,scope:'scope',attempt:firstRetry,receiver:retryReceiver,allowedReceiver:retryReceiver,keys:new Map(),now:()=>141}),{outcome:'pending',status:429,settled:true});
-  const secondRetry = await store.claim('scope',throttled.id,142,150);
-  assert.deepEqual(await sendLocal({store,scope:'scope',attempt:secondRetry,receiver:retryReceiver,allowedReceiver:retryReceiver,keys:new Map(),now:()=>143}),{outcome:'success',status:204,settled:true});
+  assert.equal(await store.claim('scope',throttled.id,142,150),null);
+  const secondRetry = await store.claim('scope',throttled.id,143,150);
+  assert.deepEqual(await sendLocal({store,scope:'scope',attempt:secondRetry,receiver:retryReceiver,allowedReceiver:retryReceiver,keys:new Map(),now:()=>144}),{outcome:'success',status:204,settled:true});
   await assert.rejects(()=>sendLocal({store,scope:'scope',attempt:replay,receiver:'https://example.com/',allowedReceiver:'https://example.com/',keys:new Map(),now:()=>121}),/loopback/);
   console.log('PASS committed Tenjin events admitted once to scoped PostgreSQL receipts, signed/unsigned headers and fenced terminal settlement');
 } finally {

@@ -27,15 +27,23 @@ function reply(status, result) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.hostname === 'producer.example.invalid' && env.MLFLOW_LOCAL_FIXTURE === '1' && url.pathname === '/internal/mlflow/delivery') {
+    if (url.hostname === 'producer.example.invalid' && env.MLFLOW_LOCAL_FIXTURE === '1' && ['/internal/mlflow/delivery','/internal/mlflow/replay'].includes(url.pathname)) {
       const scope = producerScope(request,env);
       if (!scope || scope !== env.MLFLOW_SCOPE) return reply(401,{id:'Unauthorized'});
       if (request.method !== 'POST') return reply(404,{id:'NotFound'});
       if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') return reply(415,{id:'UnsupportedMediaType'});
+      if (url.pathname.endsWith('/replay')) {
+        const provided = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(request.headers.get('x-mlflow-replay-authorization') ?? '')?.[1];
+        if (!tokenFormat.test(env.MLFLOW_REPLAY_TOKEN ?? '') || !provided || !timingSafeEqual(Buffer.from(provided,'ascii'),Buffer.from(env.MLFLOW_REPLAY_TOKEN,'ascii'))) return reply(403,{id:'Forbidden'});
+      }
       try {
         const bytes = await readBounded(request.body,32768);
         if (bytes === null) return reply(413,{id:'EventTooLarge'});
         const data = JSON.parse(new TextDecoder().decode(bytes));
+        if (url.pathname.endsWith('/replay')) {
+          const id = await withMlflow(env.ORIGIN,store=>store.replay(scope,data.id,data.command));
+          return id ? reply(200,{id}) : reply(403,{id:'Forbidden'});
+        }
         if (typeof data.body !== 'string') return reply(400,{id:'InvalidDelivery'});
         const body = Buffer.from(data.body,'base64');
         if (body.toString('base64') !== data.body) return reply(400,{id:'InvalidDelivery'});

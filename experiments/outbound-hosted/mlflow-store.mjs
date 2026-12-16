@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 // Private fixture boundary. The caller authenticates scope before every call.
 // No HTTP endpoint or destination is enabled by this module.
 const identifier = /^[A-Za-z0-9_-]{1,128}$/;
@@ -27,7 +28,7 @@ export function mlflowStore(db) {
       requireScope(scope);
       if (!identifier.test(id ?? '') || !Number.isSafeInteger(now) || !Number.isSafeInteger(until) || until <= now) throw TypeError('invalid claim');
       const {rows:[row]} = await db.query(`UPDATE mlflow_delivery d SET epoch=d.epoch+1,lease_until=$4
-        WHERE d.scope=$1 AND d.id=$2 AND d.outcome='pending' AND d.lease_until<=$3
+        WHERE d.scope=$1 AND d.id=$2 AND d.outcome='pending' AND d.lease_until<=$3 AND d.due_at<=$3
         AND EXISTS (SELECT 1 FROM mlflow_policy p WHERE p.scope=d.scope AND p.subscriber=d.subscriber AND p.revision=d.revision AND p.enabled)
         RETURNING d.*`,[scope,id,now,until]);
       return row ?? null;
@@ -35,7 +36,8 @@ export function mlflowStore(db) {
     async settle(scope,id,epoch,now,outcome) {
       requireScope(scope);
       if (!identifier.test(id ?? '') || !Number.isSafeInteger(epoch) || epoch < 1 || !Number.isSafeInteger(now) || !['success','failed','pending'].includes(outcome)) throw TypeError('invalid settlement');
-      const {rowCount} = await db.query(`UPDATE mlflow_delivery SET outcome=$5,lease_until=0
+      const {rowCount} = await db.query(`UPDATE mlflow_delivery SET outcome=$5,lease_until=0,
+        due_at=CASE WHEN $5='pending' THEN $4 + LEAST(60, 1 << LEAST(attempts,5)) ELSE due_at END
         WHERE scope=$1 AND id=$2 AND epoch=$3 AND started_epoch=epoch AND lease_until>$4 AND outcome='pending'`,[scope,id,epoch,now,outcome]);
       return rowCount === 1;
     },
@@ -50,7 +52,7 @@ export function mlflowStore(db) {
           WHERE d.scope=$1 AND d.id=$2 FOR UPDATE OF p`,[scope,id]);
         let row;
         if (policy?.enabled) {
-          ({rows:[row]} = await db.query(`UPDATE mlflow_delivery SET started_epoch=epoch
+          ({rows:[row]} = await db.query(`UPDATE mlflow_delivery SET started_epoch=epoch, attempts=attempts+1
             WHERE scope=$1 AND id=$2 AND epoch=$3 AND lease_until>$4 AND outcome='pending'
               AND started_epoch<epoch AND revision=$5 RETURNING *`,[scope,id,epoch,now,policy.revision]));
         }
@@ -71,6 +73,40 @@ export function mlflowStore(db) {
       if (!identifier.test(id ?? '')) throw TypeError('invalid identifier');
       const {rows:[row]} = await db.query('SELECT id,outcome FROM mlflow_delivery WHERE scope=$1 AND id=$2',[scope,id]);
       return row ?? null;
+    },
+    async due(scope,now,limit=4) {
+      requireScope(scope);
+      if (!Number.isSafeInteger(now) || !Number.isSafeInteger(limit) || limit<1 || limit>100) throw TypeError('invalid scan');
+      const {rows}=await db.query(`SELECT d.id FROM mlflow_delivery d JOIN mlflow_policy p ON p.scope=d.scope AND p.subscriber=d.subscriber
+        WHERE d.scope=$1 AND d.outcome='pending' AND d.lease_until<=$2 AND d.due_at<=$2 AND p.enabled AND p.revision=d.revision
+        ORDER BY d.due_at,d.id LIMIT $3`,[scope,now,limit]);
+      return rows;
+    },
+    async deadLetter(scope,id,epoch,now) {
+      requireScope(scope);
+      if (!identifier.test(id ?? '') || !Number.isSafeInteger(epoch) || epoch<1 || !Number.isSafeInteger(now)) throw TypeError('invalid dead-letter claim');
+      const {rowCount}=await db.query(`UPDATE mlflow_delivery SET outcome='exhausted',lease_until=0
+        WHERE scope=$1 AND id=$2 AND epoch=$3 AND started_epoch=epoch AND lease_until>$4 AND outcome='pending'`,[scope,id,epoch,now]);
+      return rowCount===1;
+    },
+    async replay(scope,originalId,command) {
+      requireScope(scope);
+      if (!identifier.test(originalId ?? '') || !identifier.test(command ?? '')) throw TypeError('invalid replay');
+      const id=createHash('sha256').update(JSON.stringify([scope,originalId,command])).digest('hex');
+      await db.query('BEGIN');
+      try {
+        const {rows:[original]}=await db.query('SELECT * FROM mlflow_delivery WHERE scope=$1 AND id=$2 FOR UPDATE',[scope,originalId]);
+        if (!original) { await db.query('ROLLBACK'); return null; }
+        const {rows:[existing]}=await db.query('SELECT delivery_id FROM mlflow_replay WHERE scope=$1 AND original_id=$2 AND command=$3',[scope,originalId,command]);
+        if (existing) { await db.query('COMMIT'); return existing.delivery_id; }
+        const {rows:[policy]}=await db.query('SELECT * FROM mlflow_policy WHERE scope=$1 AND subscriber=$2 FOR UPDATE',[scope,original.subscriber]);
+        if (!policy?.enabled) { await db.query('ROLLBACK'); return null; }
+        await db.query(`INSERT INTO mlflow_delivery(id,scope,subscriber,revision,body,timestamp,signing_key_ref)
+          VALUES($1,$2,$3,$4,$5,$6,$7)`,[id,scope,original.subscriber,policy.revision,original.body,original.timestamp,policy.signing_key_ref]);
+        await db.query("INSERT INTO mlflow_replay VALUES($1,$2,$3,$4,'fixture-replay-admin')",[scope,originalId,command,id]);
+        await db.query('COMMIT');
+        return id;
+      } catch(error) { await db.query('ROLLBACK'); throw error; }
     },
   };
 }

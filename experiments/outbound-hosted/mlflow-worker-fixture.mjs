@@ -5,6 +5,7 @@ import {readFileSync} from 'node:fs';
 import pg from 'pg';
 import producer from './producer.mjs';
 import background from './background.mjs';
+import {mlflowStore} from './mlflow-store.mjs';
 
 if (process.env.TENJIN_R2_LIVE !== '0' || !process.env.LOCAL_POSTGRES_URL) throw Error('local fixture settings required');
 const target = new URL(process.env.LOCAL_POSTGRES_URL);
@@ -19,17 +20,19 @@ try {
   await client.query(`CREATE SCHEMA ${schema}`); created = true;
   await client.query(`SET search_path TO ${schema}`);
   await client.query(readFileSync(new URL('./mlflow-store.sql',import.meta.url),'utf8'));
+  await client.query(readFileSync(new URL('../outbound-local/origin.sql',import.meta.url),'utf8'));
   const scope = '01000000-0000-4000-8000-000000000001';
   const scopeB = '01000000-0000-4000-8000-000000000002';
   const token = 'a'.repeat(43), tokenB = 'b'.repeat(43);
   const receiver = 'https://mlflow-receiver.example.invalid/fixture';
   const signerUrl = 'https://mlflow-signer.example.invalid/v1/secret/data/fixture/key';
   const signingKey = Buffer.alloc(32,17).toString('base64');
-  const received = [];
+  const received = [], hints = [];
   const env = {ORIGIN:{connectionString:connection.href},SCOPE_A:scope,SCOPE_B:scopeB,
     PRODUCER_TOKEN_A:token,PRODUCER_TOKEN_B:tokenB,MLFLOW_LOCAL_FIXTURE:'1',MLFLOW_SCOPE:scope,
-    MLFLOW_RECEIVER_URL:receiver,MLFLOW_SIGNER_URL:signerUrl,MLFLOW_SIGNER_REF:'signing-key',MLFLOW_SIGNER_VERSION:'1',SIGNER_TOKEN:'synthetic',
-    RECEIVER:{async fetch(url,init){ received.push({url,headers:init.headers,body:Buffer.from(init.body)}); return new Response(null,{status:204}); }},
+    MLFLOW_RECEIVER_URL:receiver,MLFLOW_SIGNER_URL:signerUrl,MLFLOW_SIGNER_REF:'signing-key',MLFLOW_SIGNER_VERSION:'1',SIGNER_TOKEN:'synthetic',MLFLOW_REPLAY_TOKEN:'c'.repeat(43),
+    HINTS:{async send(message){hints.push(message);}},
+    RECEIVER:{async fetch(url,init){ received.push({url,headers:init.headers,body:Buffer.from(init.body)}); return new Response(null,{status:init.headers['x-mlflow-delivery-id']==='throttle' && received.filter(r=>r.headers['x-mlflow-delivery-id']==='throttle').length===1?429:204}); }},
     SIGNER:{async fetch(){ return Response.json({data:{metadata:{version:1},data:{key:signingKey}}},{headers:{'cache-control':'no-store'}}); }}};
   await client.query('INSERT INTO mlflow_policy(scope,subscriber,revision,enabled,receiver,signing_key_ref) VALUES ($1,$2,1,true,$3,$4),($1,$5,1,true,$3,NULL)',[scope,'a',receiver,'signing-key','b']);
   const body = Buffer.from('{"entity":"registered_model"}');
@@ -58,11 +61,63 @@ try {
   }
   assert.equal((await post({id:'bad',subscriber:'a',revision:1,timestamp:1,body:'!!!'})).status,400);
   assert.equal(received.length,2);
+  const replay = (data,credential='c'.repeat(43),auth=token) => producer.fetch(new Request('https://producer.example.invalid/internal/mlflow/replay',{
+    method:'POST',headers:{authorization:'Bearer '+auth,'x-mlflow-replay-authorization':'Bearer '+credential,'content-type':'application/json'},body:JSON.stringify(data)}),env);
+  assert.equal((await replay({id:'signed',command:'one'},'d'.repeat(43))).status,403);
+  assert.equal((await replay({id:'signed',command:'one'},'c'.repeat(43),tokenB)).status,401);
+  const replayFirst=await (await replay({id:'signed',command:'one'})).json();
+  assert.notEqual(replayFirst.id,'signed');
+  assert.equal((await (await replay({id:'signed',command:'one'})).json()).id,replayFirst.id);
+  await client.query('UPDATE mlflow_policy SET revision=2 WHERE scope=$1 AND subscriber=$2',[scope,'a']);
+  assert.equal((await (await replay({id:'signed',command:'one'})).json()).id,replayFirst.id);
+  const replaySecond=await (await replay({id:'signed',command:'two'})).json();
+  assert.notEqual(replayFirst.id,replaySecond.id);
+  const concurrent = await Promise.all([replay({id:'signed',command:'concurrent'}),replay({id:'signed',command:'concurrent'})]);
+  assert.deepEqual(concurrent.map(response=>response.status),[200,200]);
+  const concurrentIds=await Promise.all(concurrent.map(response=>response.json()));
+  assert.equal(concurrentIds[0].id,concurrentIds[1].id);
+  const result=await client.query('SELECT revision,body FROM mlflow_delivery WHERE id=$1',[replaySecond.id]);
+  assert.equal(result.rows[0].revision,2); assert.deepEqual(result.rows[0].body,body);
+  assert.equal((await client.query('SELECT count(*)::int n FROM mlflow_replay')).rows[0].n,3);
+  assert.deepEqual(await send(replaySecond.id),{ack:1,retry:0});
+  const throttle={id:'throttle',subscriber:'a',revision:2,timestamp:1,body:body.toString('base64'),signingKeyRef:'signing-key'};
+  assert.equal((await post(throttle)).status,200);
+  assert.deepEqual(await send('throttle'),{ack:1,retry:0});
+  let row=(await client.query("SELECT outcome,due_at,attempts FROM mlflow_delivery WHERE id='throttle'")).rows[0];
+  assert.equal(row.outcome,'pending'); assert.equal(row.attempts,1); assert.ok(Number(row.due_at)>Math.floor(Date.now()/1000));
+  await background.scheduled({},env); assert.equal(hints.some(h=>h.mlflowDeliveryId==='throttle'),false);
+  await client.query("UPDATE mlflow_delivery SET due_at=0 WHERE id='throttle'");
+  const savedHints=env.HINTS;
+  env.HINTS={async send(){throw Error('injected broker outage');}};
+  await background.scheduled({},env);
+  assert.equal((await client.query("SELECT outcome FROM mlflow_delivery WHERE id='throttle'")).rows[0].outcome,'pending');
+  env.HINTS=savedHints;
+  await background.scheduled({},env); assert.equal(hints.filter(h=>h.mlflowDeliveryId==='throttle').length,1);
+  assert.deepEqual(await send('throttle'),{ack:1,retry:0});
+  assert.equal((await client.query("SELECT outcome FROM mlflow_delivery WHERE id='throttle'")).rows[0].outcome,'success');
+  const store=mlflowStore(client), dead={id:'dlq',subscriber:'a',revision:2,body,timestamp:1,signingKeyRef:'signing-key'};
+  await store.admit(scope,dead);
+  const first=await store.claim(scope,'dlq',100,110); await store.start(scope,'dlq',first.epoch,101);
+  assert.equal(await store.settle(scope,'dlq',first.epoch,102,'pending'),true);
+  assert.equal(await store.deadLetter(scope,'dlq',first.epoch,103),false);
+  assert.equal(await store.claim(scope,'dlq',103,110),null);
+  const fresh=await store.claim(scope,'dlq',104,110); await store.start(scope,'dlq',fresh.epoch,105);
+  assert.equal(await store.deadLetter(scope,'dlq',first.epoch,106),false);
+  assert.equal(await store.settle(scope,'dlq',fresh.epoch,106,'success'),true);
+  assert.equal(await store.deadLetter(scope,'dlq',fresh.epoch,107),false);
+  const exhausted={id:'exhausted',subscriber:'a',revision:2,body,timestamp:1,signingKeyRef:'signing-key'};
+  await store.admit(scope,exhausted);
+  const last=await store.claim(scope,'exhausted',200,220); await store.start(scope,'exhausted',last.epoch,201);
+  assert.equal(await store.deadLetter(scope,'exhausted',last.epoch,202),true);
+  assert.equal(await store.settle(scope,'exhausted',last.epoch,203,'success'),false);
+  await store.markDispatched(scope,'exhausted');
+  assert.equal((await store.get(scope,'exhausted')).outcome,'exhausted');
   const disabled={id:'disabled',subscriber:'b',revision:1,timestamp:1,body:body.toString('base64')};
   assert.equal((await post(disabled)).status,200);
   await client.query('UPDATE mlflow_policy SET enabled=false WHERE scope=$1 AND subscriber=$2',[scope,'b']);
+  assert.equal((await replay({id:'unsigned',command:'after-disabled'})).status,403);
   assert.deepEqual(await send('disabled'),{ack:0,retry:1});
-  assert.equal(received.length,2);
+  assert.equal(received.filter(r=>r.headers['x-mlflow-delivery-id']==='disabled').length,0);
   assert.equal((await producer.fetch(new Request('https://producer.example.invalid/internal/mlflow/delivery',{method:'POST'}),{...env,MLFLOW_LOCAL_FIXTURE:'0'})).status,404);
   console.log('PASS actual producer and background entrypoints with PostgreSQL, scoped admission and signed/unsigned service bindings');
 } finally {

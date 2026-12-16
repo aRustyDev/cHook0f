@@ -31,7 +31,8 @@ export default {
             if (!attempt) return {outcome:(await store.get(env.MLFLOW_SCOPE,id))?.outcome, terminal:true};
             return dispatchMlflow({store,attempt,env,clock:Date.now});
           });
-          if ((result.terminal || result.settled) && (result.outcome === 'success' || result.outcome === 'failed')) message.ack();
+          if ((result.terminal && ['success','failed','exhausted'].includes(result.outcome)) ||
+              (result.settled && ['success','failed','pending'].includes(result.outcome))) message.ack();
           else message.retry();
         } catch { message.retry(); }
         continue;
@@ -50,6 +51,13 @@ export default {
     }
   },
   async scheduled(_controller, env) {
+    if (env.MLFLOW_LOCAL_FIXTURE === '1') {
+      const due = await withMlflow(env.ORIGIN,store=>store.due(env.MLFLOW_SCOPE,Math.floor(Date.now()/1000),scanLimit));
+      for (const row of due) {
+        try { await env.HINTS.send({mlflowDeliveryId:row.id}); }
+        catch { console.warn('mlflow_hint_unconfirmed'); }
+      }
+    }
     const candidates = await withOrigin(env.ORIGIN, (store) => store.repairCandidates(scanLimit));
     for (const {id, published_at: publishedAt} of candidates) {
       if (publishedAt === null) {
