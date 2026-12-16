@@ -144,16 +144,39 @@ try {
     assert.equal((await post({id:sub,subscriber:sub,revision:1,timestamp:1,body:body.toString('base64'),signingKeyRef:key})).status,200);
   }
   hints.length=0; signerDeny.value=true;
-  await background.scheduled({},env);
-  assert.deepEqual(hints.map(h=>h.mlflowDeliveryId).sort(),['held0','held1','held2','held3']);
-  const heldHints=[...hints];
-  hints.length=0;
-  // Even if none of the first four hints is consumed, the next scan advances.
-  await background.scheduled({},env);
-  assert.deepEqual(hints.map(h=>h.mlflowDeliveryId),['z']);
-  for(const hint of heldHints) assert.deepEqual(await send(hint.mlflowDeliveryId),{ack:0,retry:1});
-  assert.deepEqual(await send('z'),{ack:1,retry:0});
-  assert.equal((await client.query("SELECT outcome FROM mlflow_delivery WHERE id='z'")).rows[0].outcome,'success');
+  const originalClock=Date.now;
+  let fixtureNow=Math.floor(originalClock()/1000);
+  Date.now=()=>fixtureNow*1000;
+  try {
+    await background.scheduled({},env);
+    assert.deepEqual(hints.map(h=>h.mlflowDeliveryId).sort(),['held0','held1','held2','held3']);
+    for(const hint of [...hints]) assert.deepEqual(await send(hint.mlflowDeliveryId),{ack:0,retry:1});
+    hints.length=0;
+    // Both the lease and hint reservation expire before the next real cron.
+    fixtureNow+=61;
+    await background.scheduled({},env);
+    assert.ok(hints.some(h=>h.mlflowDeliveryId==='z'));
+    assert.deepEqual(await send('z'),{ack:1,retry:0});
+    assert.equal((await client.query("SELECT outcome FROM mlflow_delivery WHERE id='z'")).rows[0].outcome,'success');
+
+    // Failed queue writes must also advance rotation, not monopolize the page.
+    await client.query("UPDATE mlflow_delivery SET outcome='failed' WHERE outcome='pending'");
+    for(let i=0;i<5;i++) {
+      const sub=i===4?'fz':'fh'+i;
+      await client.query('INSERT INTO mlflow_policy(scope,subscriber,revision,enabled,receiver,signing_key_ref) VALUES ($1,$2,1,true,$3,NULL)',[scope,sub,receiver]);
+      assert.equal((await post({id:sub,subscriber:sub,revision:1,timestamp:1,body:body.toString('base64')})).status,200);
+    }
+    const healthyHints=env.HINTS;
+    let failures=0;
+    env.HINTS={async send(){failures++;throw Error('injected queue outage');}};
+    await background.scheduled({},env);
+    assert.equal(failures,4);
+    env.HINTS=healthyHints; hints.length=0;
+    fixtureNow+=61;
+    await background.scheduled({},env);
+    assert.ok(hints.some(h=>h.mlflowDeliveryId==='fz'));
+    assert.deepEqual(await send('fz'),{ack:1,retry:0});
+  } finally { Date.now=originalClock; }
   assert.equal((await producer.fetch(new Request('https://producer.example.invalid/internal/mlflow/delivery',{method:'POST'}),{...env,MLFLOW_LOCAL_FIXTURE:'0'})).status,404);
   console.log('PASS actual producer and background entrypoints with PostgreSQL, scoped admission and signed/unsigned service bindings');
 } finally {

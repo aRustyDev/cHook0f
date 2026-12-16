@@ -77,13 +77,14 @@ export function mlflowStore(db) {
     async due(scope,now,limit=4) {
       requireScope(scope);
       if (!Number.isSafeInteger(now) || !Number.isSafeInteger(limit) || limit<1 || limit>100) throw TypeError('invalid scan');
-      // Reserve each hint for a bounded period, even before a consumer sees it.
-      // A held or lost wakeup cannot permanently occupy the scan's first page.
+      // Move each selected row behind all rows not yet selected, independently
+      // of the reservation time and consumer lease expiry.
       const {rows}=await db.query(`WITH picked AS (
         SELECT d.id FROM mlflow_delivery d JOIN mlflow_policy p ON p.scope=d.scope AND p.subscriber=d.subscriber
         WHERE d.scope=$1 AND d.outcome='pending' AND d.lease_until<=$2 AND d.due_at<=$2 AND d.hint_after<=$2 AND p.enabled AND p.revision=d.revision
-        ORDER BY d.due_at,d.id LIMIT $3 FOR UPDATE OF d SKIP LOCKED)
-        UPDATE mlflow_delivery d SET hint_after=$2+30 FROM picked WHERE d.id=picked.id RETURNING d.id`,[scope,now,limit]);
+        ORDER BY d.hint_order,d.due_at,d.id LIMIT $3 FOR UPDATE OF d SKIP LOCKED)
+        UPDATE mlflow_delivery d SET hint_after=$2+30, hint_order=nextval('mlflow_hint_order')
+        FROM picked WHERE d.id=picked.id RETURNING d.id`,[scope,now,limit]);
       return rows;
     },
     async releaseHint(scope,id,now) {
