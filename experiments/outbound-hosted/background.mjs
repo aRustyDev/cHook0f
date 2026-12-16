@@ -32,8 +32,13 @@ export default {
             return dispatchMlflow({store,attempt,env,clock:Date.now});
           });
           if ((result.terminal && ['success','failed','exhausted'].includes(result.outcome)) ||
-              (result.settled && ['success','failed','pending'].includes(result.outcome))) message.ack();
-          else message.retry();
+              (result.settled && ['success','failed','pending'].includes(result.outcome))) {
+            message.ack();
+            // Optional receipt for the isolated local workerd fixture only.
+            if (env.MLFLOW_ACK_RECEIPT) await env.MLFLOW_ACK_RECEIPT.fetch('https://receipt.example.invalid/', {
+              method:'POST', body:JSON.stringify({id, outcome:result.outcome, terminal:result.terminal === true}),
+            });
+          } else message.retry();
         } catch { message.retry(); }
         continue;
       }

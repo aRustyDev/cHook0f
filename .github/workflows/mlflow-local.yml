@@ -52,6 +52,9 @@ jobs:
         env:
           TENJIN_R2_LIVE: '0'
           LOCAL_POSTGRES_URL: postgresql://fixture:synthetic-local-password@127.0.0.1:5432/fixture
+          MLFLOW_BUILD_DIR: ${{ github.workspace }}/experiments/outbound-hosted/dist
         run: |
+          npm run build
+          node mlflow-workerd-fixture.mjs
           node mlflow-worker-fixture.mjs
           node mlflow-dlq-provider-fixture.mjs
