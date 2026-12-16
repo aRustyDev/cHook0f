@@ -25,15 +25,21 @@ CREATE TABLE IF NOT EXISTS mlflow_attempt_receipt (
   outcome text NOT NULL, result_class text NOT NULL, recorded_at bigint NOT NULL,
   retry_delay bigint, PRIMARY KEY(delivery_id,epoch)
 );
--- Older in-flight starts lack reliable start times and are not backfilled.
+-- Preserve known legacy start epochs without inventing a timestamp.
 CREATE TABLE IF NOT EXISTS mlflow_attempt_start (
   delivery_id text NOT NULL REFERENCES mlflow_delivery(id), epoch integer NOT NULL,
-  started_at bigint NOT NULL, PRIMARY KEY(delivery_id,epoch)
+  started_at bigint, PRIMARY KEY(delivery_id,epoch)
 );
+ALTER TABLE mlflow_attempt_start ALTER COLUMN started_at DROP NOT NULL;
 CREATE TABLE IF NOT EXISTS mlflow_legacy_result (
   delivery_id text PRIMARY KEY REFERENCES mlflow_delivery(id), outcome text NOT NULL, result_class text NOT NULL
 );
 CREATE TABLE IF NOT EXISTS mlflow_upgrade_state (name text PRIMARY KEY);
+INSERT INTO mlflow_attempt_start(delivery_id,epoch,started_at)
+  SELECT id,started_epoch,NULL FROM mlflow_delivery WHERE started_epoch>0
+  AND NOT EXISTS(SELECT 1 FROM mlflow_upgrade_state WHERE name='attempt-start-v1')
+  ON CONFLICT DO NOTHING;
+INSERT INTO mlflow_upgrade_state VALUES ('attempt-start-v1') ON CONFLICT DO NOTHING;
 -- Preserve an unattributed snapshot, never assign a guessed attempt or time.
 INSERT INTO mlflow_legacy_result(delivery_id,outcome,result_class)
   SELECT id,outcome,last_result FROM mlflow_delivery WHERE last_result IS NOT NULL

@@ -32,17 +32,28 @@ try {
   const receiver = 'https://mlflow-receiver.example.invalid/fixture';
   const signerUrl = 'https://mlflow-signer.example.invalid/v1/secret/data/fixture/key';
   const signingKey = Buffer.alloc(32,17).toString('base64');
-  // A previous deployment has no trustworthy start record for an in-flight attempt.
-  await client.query('DROP TABLE mlflow_attempt_start');
-  await client.query("INSERT INTO mlflow_policy(scope,subscriber,revision,enabled) VALUES ($1,'pre-start',1,true)",[scope]);
-  await client.query("INSERT INTO mlflow_delivery(id,scope,subscriber,revision,body,timestamp,epoch,started_epoch,lease_until) VALUES ('pre-start',$1,'pre-start',1,'{}',1,1,1,110)",[scope]);
   const fullUpgrade=readFileSync(new URL('./mlflow-fixture-upgrade.sql',import.meta.url),'utf8');
-  await client.query(fullUpgrade); await client.query(fullUpgrade);
-  assert.equal((await client.query("SELECT count(*)::int n FROM mlflow_attempt_start WHERE delivery_id='pre-start'")).rows[0].n,0);
-  const oldFlight=mlflowStore(client), oldClaim=await oldFlight.claim(scope,'pre-start',110,130);
-  await oldFlight.start(scope,'pre-start',oldClaim.epoch,111);
-  assert.deepEqual((await client.query("SELECT epoch,started_at::int FROM mlflow_attempt_start WHERE delivery_id='pre-start'")).rows,[{epoch:2,started_at:111}]);
-  assert.equal(await oldFlight.settle(scope,'pre-start',oldClaim.epoch,112,'success',null,'success'),true);
+  // The old state records an epoch but not the time. Test both a missing table
+  // and the previous version of the table with a NOT NULL timestamp.
+  for(const hadTable of [true,false]) {
+    if(hadTable) await client.query('ALTER TABLE mlflow_attempt_start ALTER COLUMN started_at SET NOT NULL');
+    else await client.query('DROP TABLE mlflow_attempt_start');
+    await client.query("DELETE FROM mlflow_upgrade_state WHERE name='attempt-start-v1'");
+    await client.query("INSERT INTO mlflow_policy(scope,subscriber,revision,enabled) VALUES ($1,'pre-start',1,true)",[scope]);
+    await client.query("INSERT INTO mlflow_delivery(id,scope,subscriber,revision,body,timestamp,epoch,started_epoch,lease_until) VALUES ('pre-start',$1,'pre-start',1,'{}',1,1,1,110)",[scope]);
+    await client.query(fullUpgrade); await client.query(fullUpgrade);
+    assert.deepEqual((await client.query("SELECT epoch,started_at::int FROM mlflow_attempt_start WHERE delivery_id='pre-start' ORDER BY epoch")).rows,[{epoch:1,started_at:null}]);
+    const oldFlight=mlflowStore(client), oldClaim=await oldFlight.claim(scope,'pre-start',110,130);
+    await oldFlight.start(scope,'pre-start',oldClaim.epoch,111);
+    assert.equal(await oldFlight.settle(scope,'pre-start',oldClaim.epoch,112,'success',null,'success'),true);
+    await client.query(fullUpgrade);
+    assert.deepEqual((await client.query("SELECT epoch,started_at::int FROM mlflow_attempt_start WHERE delivery_id='pre-start' ORDER BY epoch")).rows,
+      [{epoch:1,started_at:null},{epoch:2,started_at:111}]);
+    await client.query("DELETE FROM mlflow_attempt_receipt WHERE delivery_id='pre-start'");
+    await client.query("DELETE FROM mlflow_attempt_start WHERE delivery_id='pre-start'");
+    await client.query("DELETE FROM mlflow_delivery WHERE id='pre-start'");
+    await client.query("DELETE FROM mlflow_policy WHERE subscriber='pre-start'");
+  }
   // Exercise the actual previous fixture schema, plus a variant with a
   // pre-existing last_result, and ensure the idempotent upgrade preserves it.
   for (const variant of ['pre-retry','unattributed','sparse']) {
