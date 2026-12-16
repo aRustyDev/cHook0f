@@ -31,6 +31,18 @@ try {
   const receiver = 'https://mlflow-receiver.example.invalid/fixture';
   const signerUrl = 'https://mlflow-signer.example.invalid/v1/secret/data/fixture/key';
   const signingKey = Buffer.alloc(32,17).toString('base64');
+  // Reproduce the earlier fixture schema and test upgrade above its high-water.
+  await client.query("ALTER TABLE mlflow_delivery ALTER COLUMN hint_order SET DEFAULT 0");
+  await client.query("INSERT INTO mlflow_policy(scope,subscriber,revision,enabled) VALUES ($1,'upgrade',1,true)",[scope]);
+  await client.query("INSERT INTO mlflow_delivery(id,scope,subscriber,revision,body,timestamp) VALUES ('old-zero',$1,'upgrade',1,'{}',1)",[scope]);
+  await client.query("INSERT INTO mlflow_delivery(id,scope,subscriber,revision,body,timestamp,hint_order) VALUES ('old-high',$1,'upgrade',1,'{}',1,500)",[scope]);
+  await client.query(readFileSync(new URL('./mlflow-hint-order-upgrade.sql',import.meta.url),'utf8'));
+  await client.query("INSERT INTO mlflow_delivery(id,scope,subscriber,revision,body,timestamp) VALUES ('new-after',$1,'upgrade',1,'{}',1)",[scope]);
+  const orders=await client.query("SELECT id,hint_order FROM mlflow_delivery WHERE subscriber='upgrade'");
+  const order=Object.fromEntries(orders.rows.map(row=>[row.id,BigInt(row.hint_order)]));
+  assert.ok(order['old-zero']>500n && order['new-after']>order['old-zero']);
+  await client.query("DELETE FROM mlflow_delivery WHERE subscriber='upgrade'");
+  await client.query("DELETE FROM mlflow_policy WHERE subscriber='upgrade'");
   const received = [], hints = [], signerDeny={value:false};
   const env = {ORIGIN:{connectionString:connection.href},SCOPE_A:scope,SCOPE_B:scopeB,
     PRODUCER_TOKEN_A:token,PRODUCER_TOKEN_B:tokenB,MLFLOW_LOCAL_FIXTURE:'1',MLFLOW_SCOPE:scope,
@@ -176,6 +188,42 @@ try {
     await background.scheduled({},env);
     assert.ok(hints.some(h=>h.mlflowDeliveryId==='fz'));
     assert.deepEqual(await send('fz'),{ack:1,retry:0});
+
+    // Continuous arrivals must enter the same rotation as existing work.
+    await client.query("UPDATE mlflow_delivery SET outcome='failed' WHERE outcome='pending'");
+    for(let i=0;i<4;i++) {
+      const sub='old'+i;
+      await client.query('INSERT INTO mlflow_policy(scope,subscriber,revision,enabled,receiver,signing_key_ref) VALUES ($1,$2,1,true,$3,$4)',[scope,sub,receiver,'signing-key']);
+      assert.equal((await post({id:sub,subscriber:sub,revision:1,timestamp:1,body:body.toString('base64'),signingKeyRef:'signing-key'})).status,200);
+    }
+    const visits=new Map([['old0',0],['old1',0],['old2',0],['old3',0]]);
+    let freshDelivered=0;
+    const scanAndProcess=async()=>{
+      hints.length=0;
+      await background.scheduled({},env);
+      for(const hint of [...hints]) {
+        const id=hint.mlflowDeliveryId;
+        if(visits.has(id)) {visits.set(id,visits.get(id)+1);assert.deepEqual(await send(id),{ack:0,retry:1});}
+        else {assert.deepEqual(await send(id),{ack:1,retry:0});freshDelivered++;}
+      }
+    };
+    await scanAndProcess();
+    for(let cycle=0;cycle<3;cycle++) {
+      const previous=await client.query("SELECT max(hint_order) value FROM mlflow_delivery WHERE id LIKE 'old%'");
+      for(let i=0;i<4;i++) {
+        const sub=`fresh${cycle}_${i}`;
+        await client.query('INSERT INTO mlflow_policy(scope,subscriber,revision,enabled,receiver,signing_key_ref) VALUES ($1,$2,1,true,$3,NULL)',[scope,sub,receiver]);
+        assert.equal((await post({id:sub,subscriber:sub,revision:1,timestamp:1,body:body.toString('base64')})).status,200);
+      }
+      const admitted=await client.query('SELECT min(hint_order) value FROM mlflow_delivery WHERE id LIKE $1',[`fresh${cycle}_%`]);
+      assert.ok(BigInt(admitted.rows[0].value)>BigInt(previous.rows[0].value));
+      fixtureNow+=61;
+      await scanAndProcess();
+    }
+    for(const count of visits.values()) assert.ok(count>=2,'old held delivery was not revisited');
+    assert.ok(freshDelivered>0,'new healthy deliveries were not selected');
+    const orderCounts=await client.query('SELECT count(*)::int total,count(DISTINCT hint_order)::int unique_total FROM mlflow_delivery');
+    assert.equal(orderCounts.rows[0].total,orderCounts.rows[0].unique_total);
   } finally { Date.now=originalClock; }
   assert.equal((await producer.fetch(new Request('https://producer.example.invalid/internal/mlflow/delivery',{method:'POST'}),{...env,MLFLOW_LOCAL_FIXTURE:'0'})).status,404);
   console.log('PASS actual producer and background entrypoints with PostgreSQL, scoped admission and signed/unsigned service bindings');
