@@ -4,7 +4,7 @@ This isolated fixture accepts a committed Tenjin event and per-subscriber delive
 
 The body retains its committed event timestamp. The sender's injected clock returns Unix seconds for each attempt, and the MLflow timestamp header and signature use that current send time. The lost-response test checks different timestamps and matching signatures across retries while the body and delivery ID remain unchanged.
 
-Run `npm ci` in this directory and supply `TENJIN_REPO`, `TENJIN_R2_LIVE=0`, and `LOCAL_POSTGRES_URL` pointing to a disposable PostgreSQL database named `fixture` on `127.0.0.1`. Then run `node mlflow-cross-repo.mjs`. The Tenjin checkout must include migration `0007_hook_receipts.sql`.
+Run `npm ci` in this directory and supply `TENJIN_REPO`, `TENJIN_R2_LIVE=0`, and `LOCAL_POSTGRES_URL` pointing to a disposable PostgreSQL database named `fixture` on `127.0.0.1`. Then run `node mlflow-cross-repo.mjs`. The Tenjin checkout must include migrations `0007_hook_receipts.sql` and `0011_hook_transport_projection.sql`.
 
 The separate loopback sender takes a scope already authenticated by a private service boundary. Receiver approval is supplied by its fixture caller and constrained to loopback.
 
