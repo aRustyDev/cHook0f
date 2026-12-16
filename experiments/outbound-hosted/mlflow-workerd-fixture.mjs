@@ -9,13 +9,17 @@ import {compatibilityDate,compatibilityFlags} from './config.mjs';
 if (process.env.TENJIN_R2_LIVE !== '0' || !process.env.LOCAL_POSTGRES_URL || !process.env.MLFLOW_BUILD_DIR) throw Error('local fixture settings required');
 const target = new URL(process.env.LOCAL_POSTGRES_URL);
 if (target.protocol !== 'postgresql:' || target.hostname !== '127.0.0.1' || target.pathname !== '/fixture') throw Error('loopback database required');
-const schema = 'fixture_' + randomUUID().replaceAll('-','');
+// Hyperdrive reconstructs its connection string and drops PostgreSQL URL
+// options, so a per-connection search_path does not reach the Worker.
+// Give this run its own disposable database instead.
+const database = 'fixture_' + randomUUID().replaceAll('-','');
+const admin = new pg.Client({connectionString:target.href});
+target.pathname = '/' + database;
 const client = new pg.Client({connectionString:target.href});
-target.searchParams.set('options',`-c search_path=${schema}`);
 let created=false, mf;
 try {
-  await client.connect(); await client.query(`CREATE SCHEMA ${schema}`); created=true;
-  await client.query(`SET search_path TO ${schema}`);
+  await admin.connect(); await admin.query(`CREATE DATABASE ${database}`); created=true;
+  await client.connect();
   await client.query(readFileSync(new URL('./mlflow-store.sql',import.meta.url),'utf8'));
   const scope='01000000-0000-4000-8000-000000000001', scopeB='01000000-0000-4000-8000-000000000002';
   const token='a'.repeat(43), tokenB='b'.repeat(43), receiver='https://mlflow-receiver.example.invalid/fixture';
@@ -39,9 +43,17 @@ try {
   let row;
   for(let i=0;i<60;i++){row=(await client.query("SELECT outcome FROM mlflow_delivery WHERE id='workerd-delivery'")).rows[0];if(row.outcome==='success')break;await delay(100);}
   assert.equal(row.outcome,'success');
+  // A late producer-side dispatch mark and duplicate wakeup cannot undo a
+  // completed delivery or cause a second receiver effect.
+  await client.query("UPDATE mlflow_delivery SET dispatch=true WHERE id='workerd-delivery'");
+  await queue.send({mlflowDeliveryId:'workerd-delivery'});
+  await delay(1500);
+  row=(await client.query("SELECT outcome,dispatch FROM mlflow_delivery WHERE id='workerd-delivery'")).rows[0];
+  assert.deepEqual(row,{outcome:'success',dispatch:true});
   assert.deepEqual(received,[{body:'{}',id:'workerd-delivery'}]);
   console.log('PASS bundled workerd producer, PostgreSQL, Queue wakeup and background receiver binding');
 } finally {
   if(mf) await mf.dispose();
-  try {if(created) await client.query(`DROP SCHEMA ${schema} CASCADE`);} finally {await client.end().catch(()=>{});}
+  await client.end().catch(()=>{});
+  try {if(created) await admin.query(`DROP DATABASE ${database}`);} finally {await admin.end().catch(()=>{});}
 }
