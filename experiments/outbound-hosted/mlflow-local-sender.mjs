@@ -11,7 +11,9 @@ export async function sendLocal({store, scope, attempt, receiver, allowedReceive
   const started = await store.start(scope,attempt.id,attempt.epoch,now());
   if (!started) return {outcome:'held'};
   if (started.signing_key_ref !== keyRef) return {outcome:'held'};
-  const headers = mlflowHeaders({deliveryId:started.id,timestamp:Number(started.timestamp),
+  // MLflow signs the attempt's send time. The event timestamp remains in the
+  // immutable payload and is not reused as a freshness timestamp.
+  const headers = mlflowHeaders({deliveryId:started.id,timestamp:now(),
     payload:started.body,key:keyRef === null ? null : keys.get(keyRef)});
   let response;
   try {

@@ -85,7 +85,8 @@ try {
     const seen = received.at(-1);
     assert.equal(seen.headers['x-mlflow-delivery-id'],entry.id);
     assert.deepEqual(seen.body,body);
-    if (subscriber === 'a') assert.equal(seen.headers['x-mlflow-signature'],'v1,'+createHmac('sha256','fixture-secret').update(`${entry.id}.${timestamp}.`).update(body).digest('base64'));
+    assert.equal(seen.headers['x-mlflow-timestamp'],'111');
+    if (subscriber === 'a') assert.equal(seen.headers['x-mlflow-signature'],'v1,'+createHmac('sha256','fixture-secret').update(`${entry.id}.111.`).update(body).digest('base64'));
     else assert.equal(seen.headers['x-mlflow-signature'],undefined);
     await store.markDispatched('scope',entry.id);
     assert.equal(await store.settle('scope',entry.id,second.epoch,112,'failed'),false);
@@ -96,13 +97,13 @@ try {
   const denied = {id:'disabled',subscriber:'b',revision:1,body,timestamp};
   assert.equal(await store.admit('scope',denied),null);
   await client.query("INSERT INTO mlflow_policy VALUES ('scope','c',1,true)");
-  const next = {id:'controlled-race',subscriber:'c',revision:1,body,timestamp};
+  const next = {id:'controlled-race',subscriber:'c',revision:1,body,timestamp,signingKeyRef:'fixture-key'};
   await store.admit('scope',next);
   const race = await store.claim('scope',next.id,100,110);
   await control.query('BEGIN');
   await control.query("UPDATE mlflow_policy SET enabled=false WHERE scope='scope' AND subscriber='c'");
   const count = received.length;
-  const racingSend = sendLocal({store,scope:'scope',attempt:race,receiver,allowedReceiver:receiver,keys:new Map(),now:()=>101});
+  const racingSend = sendLocal({store,scope:'scope',attempt:race,receiver,allowedReceiver:receiver,keys:new Map([['fixture-key','fixture-secret']]),now:()=>101});
   await new Promise(resolve=>setImmediate(resolve));
   await control.query('COMMIT');
   assert.deepEqual(await racingSend,{outcome:'held'});
@@ -110,10 +111,16 @@ try {
   await client.query("UPDATE mlflow_policy SET enabled=true WHERE scope='scope' AND subscriber='c'");
   const lost = await store.claim('scope',next.id,110,120);
   const lostReceiver = receiver.replace('/receiver','/lost');
-  assert.deepEqual(await sendLocal({store,scope:'scope',attempt:lost,receiver:lostReceiver,allowedReceiver:lostReceiver,keys:new Map(),now:()=>111}),{outcome:'ambiguous'});
+  assert.deepEqual(await sendLocal({store,scope:'scope',attempt:lost,receiver:lostReceiver,allowedReceiver:lostReceiver,keys:new Map([['fixture-key','fixture-secret']]),now:()=>111}),{outcome:'ambiguous'});
   const replay = await store.claim('scope',next.id,120,130);
-  assert.deepEqual(await sendLocal({store,scope:'scope',attempt:replay,receiver:lostReceiver,allowedReceiver:lostReceiver,keys:new Map(),now:()=>121}),{outcome:'success',status:204,settled:true});
-  assert.equal(received.filter(x=>x.headers['x-mlflow-delivery-id']===next.id).length,2);
+  assert.deepEqual(await sendLocal({store,scope:'scope',attempt:replay,receiver:lostReceiver,allowedReceiver:lostReceiver,keys:new Map([['fixture-key','fixture-secret']]),now:()=>121}),{outcome:'success',status:204,settled:true});
+  const sends = received.filter(x=>x.headers['x-mlflow-delivery-id']===next.id);
+  assert.equal(sends.length,2);
+  assert.deepEqual(sends.map(s=>s.headers['x-mlflow-timestamp']),['111','121']);
+  for (const [i, sent] of sends.entries()) {
+    assert.deepEqual(sent.body,body);
+    assert.equal(sent.headers['x-mlflow-signature'],'v1,'+createHmac('sha256','fixture-secret').update(`${next.id}.${i===0?111:121}.`).update(body).digest('base64'));
+  }
   const throttled = {id:'throttled',subscriber:'c',revision:1,body,timestamp};
   await store.admit('scope',throttled);
   const retryReceiver = receiver.replace('/receiver','/retry');
