@@ -2,16 +2,6 @@ name: MLflow local transport fixtures
 
 on:
   pull_request:
-    paths:
-      - '.github/workflows/mlflow-local.yml'
-      - 'experiments/outbound-hosted/mlflow-*'
-      - 'experiments/outbound-hosted/dispatch.mjs'
-      - 'experiments/outbound-hosted/dispatch.test.mjs'
-      - 'experiments/outbound-hosted/producer.mjs'
-      - 'experiments/outbound-hosted/background.mjs'
-      - 'experiments/outbound-hosted/database.mjs'
-      - 'experiments/outbound-hosted/package-lock.json'
-      - 'experiments/outbound-local/signature.mjs'
   push:
     branches: [main]
 
