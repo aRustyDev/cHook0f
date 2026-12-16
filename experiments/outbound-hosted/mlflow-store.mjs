@@ -77,10 +77,19 @@ export function mlflowStore(db) {
     async due(scope,now,limit=4) {
       requireScope(scope);
       if (!Number.isSafeInteger(now) || !Number.isSafeInteger(limit) || limit<1 || limit>100) throw TypeError('invalid scan');
-      const {rows}=await db.query(`SELECT d.id FROM mlflow_delivery d JOIN mlflow_policy p ON p.scope=d.scope AND p.subscriber=d.subscriber
-        WHERE d.scope=$1 AND d.outcome='pending' AND d.lease_until<=$2 AND d.due_at<=$2 AND p.enabled AND p.revision=d.revision
-        ORDER BY d.due_at,d.id LIMIT $3`,[scope,now,limit]);
+      // Reserve each hint for a bounded period, even before a consumer sees it.
+      // A held or lost wakeup cannot permanently occupy the scan's first page.
+      const {rows}=await db.query(`WITH picked AS (
+        SELECT d.id FROM mlflow_delivery d JOIN mlflow_policy p ON p.scope=d.scope AND p.subscriber=d.subscriber
+        WHERE d.scope=$1 AND d.outcome='pending' AND d.lease_until<=$2 AND d.due_at<=$2 AND d.hint_after<=$2 AND p.enabled AND p.revision=d.revision
+        ORDER BY d.due_at,d.id LIMIT $3 FOR UPDATE OF d SKIP LOCKED)
+        UPDATE mlflow_delivery d SET hint_after=$2+30 FROM picked WHERE d.id=picked.id RETURNING d.id`,[scope,now,limit]);
       return rows;
+    },
+    async releaseHint(scope,id,now) {
+      requireScope(scope);
+      if (!identifier.test(id ?? '') || !Number.isSafeInteger(now)) throw TypeError('invalid hint');
+      await db.query('UPDATE mlflow_delivery SET hint_after=0 WHERE scope=$1 AND id=$2 AND hint_after=$3+30',[scope,id,now]);
     },
     async deadLetter(scope,id,epoch,now) {
       requireScope(scope);
@@ -95,11 +104,14 @@ export function mlflowStore(db) {
       const id=createHash('sha256').update(JSON.stringify([scope,originalId,command])).digest('hex');
       await db.query('BEGIN');
       try {
+        const {rows:[reference]}=await db.query('SELECT subscriber FROM mlflow_delivery WHERE scope=$1 AND id=$2',[scope,originalId]);
+        if (!reference) { await db.query('ROLLBACK'); return null; }
+        // Match start(): policy is always locked before the delivery row.
+        const {rows:[policy]}=await db.query('SELECT * FROM mlflow_policy WHERE scope=$1 AND subscriber=$2 FOR UPDATE',[scope,reference.subscriber]);
         const {rows:[original]}=await db.query('SELECT * FROM mlflow_delivery WHERE scope=$1 AND id=$2 FOR UPDATE',[scope,originalId]);
-        if (!original) { await db.query('ROLLBACK'); return null; }
+        if (!original || original.subscriber!==reference.subscriber) { await db.query('ROLLBACK'); return null; }
         const {rows:[existing]}=await db.query('SELECT delivery_id FROM mlflow_replay WHERE scope=$1 AND original_id=$2 AND command=$3',[scope,originalId,command]);
         if (existing) { await db.query('COMMIT'); return existing.delivery_id; }
-        const {rows:[policy]}=await db.query('SELECT * FROM mlflow_policy WHERE scope=$1 AND subscriber=$2 FOR UPDATE',[scope,original.subscriber]);
         if (!policy?.enabled) { await db.query('ROLLBACK'); return null; }
         await db.query(`INSERT INTO mlflow_delivery(id,scope,subscriber,revision,body,timestamp,signing_key_ref)
           VALUES($1,$2,$3,$4,$5,$6,$7)`,[id,scope,original.subscriber,policy.revision,original.body,original.timestamp,policy.signing_key_ref]);

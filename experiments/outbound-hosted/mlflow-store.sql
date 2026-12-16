@@ -10,6 +10,7 @@ CREATE TABLE mlflow_delivery (
   epoch integer NOT NULL DEFAULT 0, lease_until bigint NOT NULL DEFAULT 0,
   started_epoch integer NOT NULL DEFAULT 0,
   attempts integer NOT NULL DEFAULT 0, due_at bigint NOT NULL DEFAULT 0,
+  hint_after bigint NOT NULL DEFAULT 0,
   dispatch boolean NOT NULL DEFAULT false,
   FOREIGN KEY (scope, subscriber) REFERENCES mlflow_policy(scope, subscriber)
 );

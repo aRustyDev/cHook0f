@@ -52,10 +52,14 @@ export default {
   },
   async scheduled(_controller, env) {
     if (env.MLFLOW_LOCAL_FIXTURE === '1') {
-      const due = await withMlflow(env.ORIGIN,store=>store.due(env.MLFLOW_SCOPE,Math.floor(Date.now()/1000),scanLimit));
+      const now = Math.floor(Date.now()/1000);
+      const due = await withMlflow(env.ORIGIN,store=>store.due(env.MLFLOW_SCOPE,now,scanLimit));
       for (const row of due) {
         try { await env.HINTS.send({mlflowDeliveryId:row.id}); }
-        catch { console.warn('mlflow_hint_unconfirmed'); }
+        catch {
+          await withMlflow(env.ORIGIN,store=>store.releaseHint(env.MLFLOW_SCOPE,row.id,now));
+          console.warn('mlflow_hint_unconfirmed');
+        }
       }
     }
     const candidates = await withOrigin(env.ORIGIN, (store) => store.repairCandidates(scanLimit));
