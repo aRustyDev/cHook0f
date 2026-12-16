@@ -1,6 +1,6 @@
 import { timingSafeEqual } from 'node:crypto';
 import { readBounded } from './body.mjs';
-import { withOrigin } from './database.mjs';
+import { withOrigin, withMlflow } from './database.mjs';
 
 const aliases = new Set(['/api/v1/event', '/api/v1/event/']);
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -27,6 +27,27 @@ function reply(status, result) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.hostname === 'producer.example.invalid' && env.MLFLOW_LOCAL_FIXTURE === '1' && url.pathname === '/internal/mlflow/delivery') {
+      const scope = producerScope(request,env);
+      if (!scope || scope !== env.MLFLOW_SCOPE) return reply(401,{id:'Unauthorized'});
+      if (request.method !== 'POST') return reply(404,{id:'NotFound'});
+      if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') return reply(415,{id:'UnsupportedMediaType'});
+      try {
+        const bytes = await readBounded(request.body,32768);
+        if (bytes === null) return reply(413,{id:'EventTooLarge'});
+        const data = JSON.parse(new TextDecoder().decode(bytes));
+        if (typeof data.body !== 'string') return reply(400,{id:'InvalidDelivery'});
+        const body = Buffer.from(data.body,'base64');
+        if (body.toString('base64') !== data.body) return reply(400,{id:'InvalidDelivery'});
+        JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(body));
+        const row = await withMlflow(env.ORIGIN,store=>store.admit(scope,{id:data.id,subscriber:data.subscriber,
+          revision:data.revision,timestamp:data.timestamp,body,signingKeyRef:data.signingKeyRef ?? null}));
+        return row ? reply(200,{id:row.id}) : reply(403,{id:'Forbidden'});
+      } catch (error) {
+        if (error?.message === 'admission conflict') return reply(409,{id:'Conflict'});
+        return reply(error instanceof TypeError || error instanceof SyntaxError ? 400 : 503,{id:'AdmissionUnavailable'});
+      }
+    }
     if (request.method !== 'POST' || !aliases.has(url.pathname)) return reply(404, {id: 'NotFound'});
     const scope = producerScope(request, env);
     if (!scope) return reply(401, {id: 'Unauthorized'});

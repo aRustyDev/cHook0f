@@ -1,0 +1,47 @@
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {readFileSync} from 'node:fs';
+import {setTimeout as delay} from 'node:timers/promises';
+import {Miniflare,convertV4MiniflareOptions} from 'miniflare';
+import pg from 'pg';
+import {compatibilityDate,compatibilityFlags} from './config.mjs';
+
+if (process.env.TENJIN_R2_LIVE !== '0' || !process.env.LOCAL_POSTGRES_URL || !process.env.MLFLOW_BUILD_DIR) throw Error('local fixture settings required');
+const target = new URL(process.env.LOCAL_POSTGRES_URL);
+if (target.protocol !== 'postgresql:' || target.hostname !== '127.0.0.1' || target.pathname !== '/fixture') throw Error('loopback database required');
+const schema = 'fixture_' + randomUUID().replaceAll('-','');
+const client = new pg.Client({connectionString:target.href});
+target.searchParams.set('options',`-c search_path=${schema}`);
+let created=false, mf;
+try {
+  await client.connect(); await client.query(`CREATE SCHEMA ${schema}`); created=true;
+  await client.query(`SET search_path TO ${schema}`);
+  await client.query(readFileSync(new URL('./mlflow-store.sql',import.meta.url),'utf8'));
+  const scope='01000000-0000-4000-8000-000000000001', scopeB='01000000-0000-4000-8000-000000000002';
+  const token='a'.repeat(43), tokenB='b'.repeat(43), receiver='https://mlflow-receiver.example.invalid/fixture';
+  await client.query('INSERT INTO mlflow_policy(scope,subscriber,revision,enabled,receiver,signing_key_ref) VALUES ($1,$2,1,true,$3,NULL)',[scope,'b',receiver]);
+  const received=[];
+  const worker = name => ({name,modules:true,scriptPath:process.env.MLFLOW_BUILD_DIR+'/'+name+'.js',compatibilityDate,compatibilityFlags,
+    hyperdrives:{ORIGIN:target.href}});
+  mf = new Miniflare(convertV4MiniflareOptions({workers:[
+    {...worker('producer'),bindings:{SCOPE_A:scope,SCOPE_B:scopeB,PRODUCER_TOKEN_A:token,PRODUCER_TOKEN_B:tokenB,MLFLOW_LOCAL_FIXTURE:'1',MLFLOW_SCOPE:scope}},
+    {...worker('background'),bindings:{MLFLOW_LOCAL_FIXTURE:'1',MLFLOW_SCOPE:scope,MLFLOW_RECEIVER_URL:receiver},
+      queueProducers:{HINTS:'fixture-hints'},queueConsumers:{'fixture-hints':{maxBatchSize:1,maxBatchTimeout:1,maxRetries:1}},
+      serviceBindings:{async RECEIVER(request){received.push({body:await request.text(),id:request.headers.get('x-mlflow-delivery-id')});return new Response(null,{status:204});}}},
+  ]}));
+  const producer=await mf.getWorker('producer');
+  const response=await producer.fetch('https://producer.example.invalid/internal/mlflow/delivery',{
+    method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},
+    body:JSON.stringify({id:'workerd-delivery',subscriber:'b',revision:1,timestamp:1,body:Buffer.from('{}').toString('base64')})});
+  assert.equal(response.status,200);
+  const queue=await mf.getQueueProducer('HINTS','background');
+  await queue.send({mlflowDeliveryId:'workerd-delivery'});
+  let row;
+  for(let i=0;i<60;i++){row=(await client.query("SELECT outcome FROM mlflow_delivery WHERE id='workerd-delivery'")).rows[0];if(row.outcome==='success')break;await delay(100);}
+  assert.equal(row.outcome,'success');
+  assert.deepEqual(received,[{body:'{}',id:'workerd-delivery'}]);
+  console.log('PASS bundled workerd producer, PostgreSQL, Queue wakeup and background receiver binding');
+} finally {
+  if(mf) await mf.dispose();
+  try {if(created) await client.query(`DROP SCHEMA ${schema} CASCADE`);} finally {await client.end().catch(()=>{});}
+}

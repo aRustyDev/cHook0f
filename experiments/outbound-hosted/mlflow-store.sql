@@ -1,7 +1,7 @@
 -- Isolated fixture schema. This is not wired to the hosted producer.
 CREATE TABLE mlflow_policy (
   scope text NOT NULL, subscriber text NOT NULL, revision integer NOT NULL,
-  enabled boolean NOT NULL, PRIMARY KEY (scope, subscriber)
+  enabled boolean NOT NULL, receiver text, signing_key_ref text, PRIMARY KEY (scope, subscriber)
 );
 CREATE TABLE mlflow_delivery (
   id text PRIMARY KEY, scope text NOT NULL, subscriber text NOT NULL,

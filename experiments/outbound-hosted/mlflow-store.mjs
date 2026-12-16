@@ -45,7 +45,7 @@ export function mlflowStore(db) {
       // Serialize start against policy updates. A disable committed first wins.
       await db.query('BEGIN');
       try {
-        const {rows:[policy]} = await db.query(`SELECT p.enabled,p.revision FROM mlflow_policy p
+        const {rows:[policy]} = await db.query(`SELECT p.enabled,p.revision,p.receiver,p.signing_key_ref AS policy_key_ref FROM mlflow_policy p
           JOIN mlflow_delivery d ON d.scope=p.scope AND d.subscriber=p.subscriber
           WHERE d.scope=$1 AND d.id=$2 FOR UPDATE OF p`,[scope,id]);
         let row;
@@ -55,7 +55,7 @@ export function mlflowStore(db) {
               AND started_epoch<epoch AND revision=$5 RETURNING *`,[scope,id,epoch,now,policy.revision]));
         }
         await db.query('COMMIT');
-        return row ?? null;
+        return row ? {...row,policy_receiver:policy.receiver,policy_key_ref:policy.policy_key_ref} : null;
       } catch (error) {
         await db.query('ROLLBACK');
         throw error;
@@ -65,6 +65,12 @@ export function mlflowStore(db) {
       requireScope(scope);
       const {rowCount} = await db.query('UPDATE mlflow_delivery SET dispatch=true WHERE scope=$1 AND id=$2',[scope,id]);
       return rowCount === 1;
+    },
+    async get(scope,id) {
+      requireScope(scope);
+      if (!identifier.test(id ?? '')) throw TypeError('invalid identifier');
+      const {rows:[row]} = await db.query('SELECT id,outcome FROM mlflow_delivery WHERE scope=$1 AND id=$2',[scope,id]);
+      return row ?? null;
     },
   };
 }

@@ -59,7 +59,7 @@ try {
   await control.connect();
   await control.query(`SET search_path TO ${schema}`);
   await client.query(readFileSync(new URL('./mlflow-store.sql',import.meta.url),'utf8'));
-  await client.query("INSERT INTO mlflow_policy VALUES ('scope','a',1,true),('scope','b',1,true)");
+  await client.query("INSERT INTO mlflow_policy(scope,subscriber,revision,enabled) VALUES ('scope','a',1,true),('scope','b',1,true)");
   const store = mlflowStore(client);
   const body = Buffer.from(JSON.stringify({entity:'registered_model',action:'created',timestamp:event.occurred_at,
     data:{name:JSON.parse(event.payload).name,tags:{},description:''}}));
@@ -96,7 +96,7 @@ try {
   await client.query("UPDATE mlflow_policy SET enabled=false WHERE scope='scope' AND subscriber='b'");
   const denied = {id:'disabled',subscriber:'b',revision:1,body,timestamp};
   assert.equal(await store.admit('scope',denied),null);
-  await client.query("INSERT INTO mlflow_policy VALUES ('scope','c',1,true)");
+  await client.query("INSERT INTO mlflow_policy(scope,subscriber,revision,enabled) VALUES ('scope','c',1,true)");
   const next = {id:'controlled-race',subscriber:'c',revision:1,body,timestamp,signingKeyRef:'fixture-key'};
   await store.admit('scope',next);
   const race = await store.claim('scope',next.id,100,110);
