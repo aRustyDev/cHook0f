@@ -48,7 +48,7 @@ try {
     PRODUCER_TOKEN_A:token,PRODUCER_TOKEN_B:tokenB,MLFLOW_LOCAL_FIXTURE:'1',MLFLOW_SCOPE:scope,
     MLFLOW_RECEIVER_URL:receiver,MLFLOW_SIGNER_URL:signerUrl,MLFLOW_SIGNER_REF:'signing-key',MLFLOW_SIGNER_VERSION:'1',SIGNER_TOKEN:'synthetic',MLFLOW_REPLAY_TOKEN:'c'.repeat(43),
     HINTS:{async send(message){hints.push(message);}},
-    RECEIVER:{async fetch(url,init){ received.push({url,headers:init.headers,body:Buffer.from(init.body)}); return new Response(null,{status:init.headers['x-mlflow-delivery-id']==='throttle' && received.filter(r=>r.headers['x-mlflow-delivery-id']==='throttle').length===1?429:204}); }},
+    RECEIVER:{async fetch(url,init){ received.push({url,headers:init.headers,body:Buffer.from(init.body)}); const throttled=init.headers['x-mlflow-delivery-id']==='throttle' && received.filter(r=>r.headers['x-mlflow-delivery-id']==='throttle').length===1; return new Response(null,throttled?{status:429,headers:{'Retry-After':'18'}}:{status:204}); }},
     SIGNER:{async fetch(){ return signerDeny.value ? new Response(null,{status:404}) : Response.json({data:{metadata:{version:1},data:{key:signingKey}}},{headers:{'cache-control':'no-store'}}); }}};
   await client.query('INSERT INTO mlflow_policy(scope,subscriber,revision,enabled,receiver,signing_key_ref) VALUES ($1,$2,1,true,$3,$4),($1,$5,1,true,$3,NULL)',[scope,'a',receiver,'signing-key','b']);
   const body = Buffer.from('{"entity":"registered_model"}');
@@ -113,9 +113,15 @@ try {
   assert.deepEqual(await send(replaySecond.id),{ack:1,retry:0});
   const throttle={id:'throttle',subscriber:'a',revision:2,timestamp:1,body:body.toString('base64'),signingKeyRef:'signing-key'};
   assert.equal((await post(throttle)).status,200);
-  assert.deepEqual(await send('throttle'),{ack:1,retry:0});
+  const beforeRetry=Math.floor(Date.now()/1000);
+  const originalRandom=Math.random; Math.random=()=>0.5;
+  try { assert.deepEqual(await send('throttle'),{ack:1,retry:0}); }
+  finally { Math.random=originalRandom; }
+  const afterRetry=Math.floor(Date.now()/1000);
   let row=(await client.query("SELECT outcome,due_at,attempts FROM mlflow_delivery WHERE id='throttle'")).rows[0];
-  assert.equal(row.outcome,'pending'); assert.equal(row.attempts,1); assert.ok(Number(row.due_at)>Math.floor(Date.now()/1000));
+  assert.equal(row.outcome,'pending'); assert.equal(row.attempts,1);
+  assert.ok(Number(row.due_at)>=beforeRetry+18 && Number(row.due_at)<=afterRetry+18);
+  assert.equal(await mlflowStore(client).claim(scope,'throttle',Number(row.due_at)-1,Number(row.due_at)+30),null);
   await background.scheduled({},env); assert.equal(hints.some(h=>h.mlflowDeliveryId==='throttle'),false);
   await client.query("UPDATE mlflow_delivery SET due_at=0 WHERE id='throttle'");
   const savedHints=env.HINTS;

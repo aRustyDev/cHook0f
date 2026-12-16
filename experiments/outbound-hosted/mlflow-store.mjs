@@ -33,12 +33,13 @@ export function mlflowStore(db) {
         RETURNING d.*`,[scope,id,now,until]);
       return row ?? null;
     },
-    async settle(scope,id,epoch,now,outcome) {
+    async settle(scope,id,epoch,now,outcome,delay=null) {
       requireScope(scope);
       if (!identifier.test(id ?? '') || !Number.isSafeInteger(epoch) || epoch < 1 || !Number.isSafeInteger(now) || !['success','failed','pending'].includes(outcome)) throw TypeError('invalid settlement');
+      if (delay !== null && (!Number.isSafeInteger(delay) || delay < 0 || delay > 60 || outcome !== 'pending')) throw TypeError('invalid retry delay');
       const {rowCount} = await db.query(`UPDATE mlflow_delivery SET outcome=$5,lease_until=0,
-        due_at=CASE WHEN $5='pending' THEN $4 + LEAST(60, 1 << LEAST(attempts,5)) ELSE due_at END
-        WHERE scope=$1 AND id=$2 AND epoch=$3 AND started_epoch=epoch AND lease_until>$4 AND outcome='pending'`,[scope,id,epoch,now,outcome]);
+        due_at=CASE WHEN $5='pending' THEN $4 + COALESCE($6::int, LEAST(60, 1 << LEAST(attempts,5))) ELSE due_at END
+        WHERE scope=$1 AND id=$2 AND epoch=$3 AND started_epoch=epoch AND lease_until>$4 AND outcome='pending'`,[scope,id,epoch,now,outcome,delay]);
       return rowCount === 1;
     },
     async start(scope,id,epoch,now) {

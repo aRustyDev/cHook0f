@@ -1,9 +1,10 @@
 import {readSigningKey} from './dispatch.mjs';
 import {mlflowHeaders} from './mlflow-profile.mjs';
+import {retryDelay} from './mlflow-retry.mjs';
 
 // Fixture-only service bindings. The reserved names cannot address a hosted
 // external destination and this code has no ambient fetch fallback.
-export async function dispatchMlflow({store,attempt,env,clock}) {
+export async function dispatchMlflow({store,attempt,env,clock,random=Math.random}) {
   let receiver;
   try {
     receiver = new URL(env.MLFLOW_RECEIVER_URL);
@@ -28,7 +29,10 @@ export async function dispatchMlflow({store,attempt,env,clock}) {
     catch { return {outcome:'ambiguous'}; }
     await response.body?.cancel();
     const outcome = response.status >= 200 && response.status < 300 ? 'success' : response.status === 429 || response.status >= 500 ? 'pending' : 'failed';
-    const settled = await store.settle(env.MLFLOW_SCOPE,attempt.id,attempt.epoch,Math.floor(clock()/1000),outcome);
+    const now = Math.floor(clock()/1000);
+    const delay = outcome === 'pending' ? retryDelay({attempts:started.attempts,status:response.status,
+      retryAfter:response.headers.get('retry-after'),now,random}) : null;
+    const settled = await store.settle(env.MLFLOW_SCOPE,attempt.id,attempt.epoch,now,outcome,delay);
     return {outcome,settled,status:response.status};
   } finally { key?.fill(0); }
 }
