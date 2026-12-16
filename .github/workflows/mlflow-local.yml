@@ -1,0 +1,29 @@
+name: MLflow local transport fixtures
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/mlflow-local.yml'
+      - 'experiments/outbound-hosted/mlflow-*'
+      - 'experiments/outbound-hosted/dispatch.mjs'
+      - 'experiments/outbound-hosted/dispatch.test.mjs'
+      - 'experiments/outbound-local/signature.mjs'
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  local:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - run: node --test experiments/outbound-hosted/mlflow-profile.test.mjs experiments/outbound-hosted/mlflow-local-sender.test.mjs experiments/outbound-hosted/dispatch.test.mjs

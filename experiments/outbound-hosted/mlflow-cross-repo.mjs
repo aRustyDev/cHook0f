@@ -4,10 +4,12 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {resolve} from 'node:path';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,createHmac} from 'node:crypto';
+import {createServer} from 'node:http';
 import pg from 'pg';
 import {mlflowStore} from './mlflow-store.mjs';
 import {mlflowHeaders} from './mlflow-profile.mjs';
+import {sendLocal} from './mlflow-local-sender.mjs';
 
 if (!process.env.TENJIN_REPO || !process.env.LOCAL_POSTGRES_URL) throw Error('local Tenjin repository and PostgreSQL URL required');
 if (process.env.TENJIN_R2_LIVE !== '0') throw Error('live R2 must be disabled');
@@ -21,9 +23,29 @@ const d1 = {prepare(sql) { return {bind(...args) { return {
   async first() { return sqlite.prepare(sql).get(...args) ?? null; },
 }; }}; }};
 const client = new pg.Client({connectionString:process.env.LOCAL_POSTGRES_URL});
+const control = new pg.Client({connectionString:process.env.LOCAL_POSTGRES_URL});
+const received = [];
+const receiverHandler = (request,response) => {
+  const chunks = [];
+  request.on('data', chunk => chunks.push(chunk));
+  request.on('end', () => {
+    const body = Buffer.concat(chunks);
+    received.push({headers:request.headers,body});
+    const attempts = received.filter(x=>x.headers['x-mlflow-delivery-id']===request.headers['x-mlflow-delivery-id']).length;
+    if (request.url === '/lost' && attempts === 1) request.socket.destroy();
+    else if (request.url === '/retry' && attempts === 1) { response.writeHead(429); response.end(); }
+    else { response.writeHead(204); response.end(); }
+  });
+};
+const server = createServer(receiverHandler);
+const server2 = createServer(receiverHandler);
 const schema = 'fixture_' + randomUUID().replaceAll('-','');
 let created = false;
 try {
+  await new Promise((resolve,reject)=>server.listen(0,'127.0.0.1',resolve).once('error',reject));
+  await new Promise((resolve,reject)=>server2.listen(0,'127.0.0.1',resolve).once('error',reject));
+  const receiver = `http://127.0.0.1:${server.address().port}/receiver`;
+  const receiver2 = `http://127.0.0.1:${server2.address().port}/receiver`;
   for (const file of ['workers/core/schema.sql','workers/core/tracking.sql','workers/core/artifacts.sql',
     'workers/core/registry.sql','workers/core/migrations/0004_local_transactions.sql',
     'workers/core/migrations/0007_hook_receipts.sql']) sqlite.exec(readFileSync(root+'/'+file,'utf8'));
@@ -34,6 +56,8 @@ try {
   await client.query(`CREATE SCHEMA ${schema}`);
   created = true;
   await client.query(`SET search_path TO ${schema}`);
+  await control.connect();
+  await control.query(`SET search_path TO ${schema}`);
   await client.query(readFileSync(new URL('./mlflow-store.sql',import.meta.url),'utf8'));
   await client.query("INSERT INTO mlflow_policy VALUES ('scope','a',1,true),('scope','b',1,true)");
   const store = mlflowStore(client);
@@ -41,6 +65,7 @@ try {
     data:{name:JSON.parse(event.payload).name,tags:{},description:''}}));
   const timestamp = Math.floor(Date.parse(event.occurred_at)/1000);
   for (const subscriber of ['a','b']) {
+    const destination = subscriber === 'a' ? receiver : receiver2;
     const receipt = await admit(d1,event.event_id,subscriber,1);
     const entry = {id:receipt.delivery_id,subscriber,revision:1,body,timestamp,signingKeyRef:subscriber==='a'?'fixture-key':null};
     assert.ok(await store.admit('scope',entry));
@@ -54,7 +79,14 @@ try {
     assert.equal(await store.settle('scope',entry.id,claim.epoch,111,'success'),false);
     const headers = mlflowHeaders({deliveryId:entry.id,timestamp, payload:body, key:subscriber==='a'?'fixture-secret':null});
     assert.equal(Boolean(headers['x-mlflow-signature']),subscriber==='a');
-    assert.equal(await store.settle('scope',entry.id,second.epoch,111,'success'),true);
+    if (subscriber === 'a') assert.deepEqual(await sendLocal({store,scope:'scope',attempt:second,receiver:destination,allowedReceiver:destination,keys:new Map(),now:()=>111}),{outcome:'held'});
+    const output = await sendLocal({store,scope:'scope',attempt:second,receiver:destination,allowedReceiver:destination,keys:new Map([['fixture-key','fixture-secret']]),now:()=>111});
+    assert.deepEqual(output,{outcome:'success',status:204,settled:true});
+    const seen = received.at(-1);
+    assert.equal(seen.headers['x-mlflow-delivery-id'],entry.id);
+    assert.deepEqual(seen.body,body);
+    if (subscriber === 'a') assert.equal(seen.headers['x-mlflow-signature'],'v1,'+createHmac('sha256','fixture-secret').update(`${entry.id}.${timestamp}.`).update(body).digest('base64'));
+    else assert.equal(seen.headers['x-mlflow-signature'],undefined);
     await store.markDispatched('scope',entry.id);
     assert.equal(await store.settle('scope',entry.id,second.epoch,112,'failed'),false);
   }
@@ -63,9 +95,36 @@ try {
   await client.query("UPDATE mlflow_policy SET enabled=false WHERE scope='scope' AND subscriber='b'");
   const denied = {id:'disabled',subscriber:'b',revision:1,body,timestamp};
   assert.equal(await store.admit('scope',denied),null);
+  await client.query("INSERT INTO mlflow_policy VALUES ('scope','c',1,true)");
+  const next = {id:'controlled-race',subscriber:'c',revision:1,body,timestamp};
+  await store.admit('scope',next);
+  const race = await store.claim('scope',next.id,100,110);
+  await control.query('BEGIN');
+  await control.query("UPDATE mlflow_policy SET enabled=false WHERE scope='scope' AND subscriber='c'");
+  const count = received.length;
+  const racingSend = sendLocal({store,scope:'scope',attempt:race,receiver,allowedReceiver:receiver,keys:new Map(),now:()=>101});
+  await new Promise(resolve=>setImmediate(resolve));
+  await control.query('COMMIT');
+  assert.deepEqual(await racingSend,{outcome:'held'});
+  assert.equal(received.length,count);
+  await client.query("UPDATE mlflow_policy SET enabled=true WHERE scope='scope' AND subscriber='c'");
+  const lost = await store.claim('scope',next.id,110,120);
+  const lostReceiver = receiver.replace('/receiver','/lost');
+  assert.deepEqual(await sendLocal({store,scope:'scope',attempt:lost,receiver:lostReceiver,allowedReceiver:lostReceiver,keys:new Map(),now:()=>111}),{outcome:'ambiguous'});
+  const replay = await store.claim('scope',next.id,120,130);
+  assert.deepEqual(await sendLocal({store,scope:'scope',attempt:replay,receiver:lostReceiver,allowedReceiver:lostReceiver,keys:new Map(),now:()=>121}),{outcome:'success',status:204,settled:true});
+  assert.equal(received.filter(x=>x.headers['x-mlflow-delivery-id']===next.id).length,2);
+  const throttled = {id:'throttled',subscriber:'c',revision:1,body,timestamp};
+  await store.admit('scope',throttled);
+  const retryReceiver = receiver.replace('/receiver','/retry');
+  const firstRetry = await store.claim('scope',throttled.id,140,150);
+  assert.deepEqual(await sendLocal({store,scope:'scope',attempt:firstRetry,receiver:retryReceiver,allowedReceiver:retryReceiver,keys:new Map(),now:()=>141}),{outcome:'pending',status:429,settled:true});
+  const secondRetry = await store.claim('scope',throttled.id,142,150);
+  assert.deepEqual(await sendLocal({store,scope:'scope',attempt:secondRetry,receiver:retryReceiver,allowedReceiver:retryReceiver,keys:new Map(),now:()=>143}),{outcome:'success',status:204,settled:true});
+  await assert.rejects(()=>sendLocal({store,scope:'scope',attempt:replay,receiver:'https://example.com/',allowedReceiver:'https://example.com/',keys:new Map(),now:()=>121}),/loopback/);
   console.log('PASS committed Tenjin events admitted once to scoped PostgreSQL receipts, signed/unsigned headers and fenced terminal settlement');
 } finally {
   sqlite.close();
-  try { if (created) await client.query(`DROP SCHEMA ${schema} CASCADE`); }
-  finally { await client.end().catch(()=>{}); }
+  try { await control.query('ROLLBACK').catch(()=>{}); if (created) await client.query(`DROP SCHEMA ${schema} CASCADE`); }
+  finally { await control.end().catch(()=>{}); await client.end().catch(()=>{}); await Promise.all([server,server2].map(s=>new Promise(resolve=>s.close(resolve)))); }
 }

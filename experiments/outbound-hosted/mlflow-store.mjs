@@ -36,8 +36,30 @@ export function mlflowStore(db) {
       requireScope(scope);
       if (!identifier.test(id ?? '') || !Number.isSafeInteger(epoch) || epoch < 1 || !Number.isSafeInteger(now) || !['success','failed','pending'].includes(outcome)) throw TypeError('invalid settlement');
       const {rowCount} = await db.query(`UPDATE mlflow_delivery SET outcome=$5,lease_until=0
-        WHERE scope=$1 AND id=$2 AND epoch=$3 AND lease_until>$4 AND outcome='pending'`,[scope,id,epoch,now,outcome]);
+        WHERE scope=$1 AND id=$2 AND epoch=$3 AND started_epoch=epoch AND lease_until>$4 AND outcome='pending'`,[scope,id,epoch,now,outcome]);
       return rowCount === 1;
+    },
+    async start(scope,id,epoch,now) {
+      requireScope(scope);
+      if (!identifier.test(id ?? '') || !Number.isSafeInteger(epoch) || epoch < 1 || !Number.isSafeInteger(now)) throw TypeError('invalid start');
+      // Serialize start against policy updates. A disable committed first wins.
+      await db.query('BEGIN');
+      try {
+        const {rows:[policy]} = await db.query(`SELECT p.enabled,p.revision FROM mlflow_policy p
+          JOIN mlflow_delivery d ON d.scope=p.scope AND d.subscriber=p.subscriber
+          WHERE d.scope=$1 AND d.id=$2 FOR UPDATE OF p`,[scope,id]);
+        let row;
+        if (policy?.enabled) {
+          ({rows:[row]} = await db.query(`UPDATE mlflow_delivery SET started_epoch=epoch
+            WHERE scope=$1 AND id=$2 AND epoch=$3 AND lease_until>$4 AND outcome='pending'
+              AND started_epoch<epoch AND revision=$5 RETURNING *`,[scope,id,epoch,now,policy.revision]));
+        }
+        await db.query('COMMIT');
+        return row ?? null;
+      } catch (error) {
+        await db.query('ROLLBACK');
+        throw error;
+      }
     },
     async markDispatched(scope,id) {
       requireScope(scope);
