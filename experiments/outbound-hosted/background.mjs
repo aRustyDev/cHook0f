@@ -6,6 +6,19 @@ const canonicalAttempt = /^[1-9][0-9]{0,18}$/;
 const scanLimit = 4;
 const hintGrace = 30_000;
 
+export async function acknowledgeMlflow(message, receipt, id, result) {
+  message.ack();
+  if (receipt) {
+    try {
+      await receipt.fetch('https://receipt.example.invalid/', {
+        method:'POST', body:JSON.stringify({id, outcome:result.outcome, terminal:result.terminal === true}),
+      });
+    } catch {
+      // A fixture observer cannot reverse an acknowledgement or request retry.
+    }
+  }
+}
+
 function dispatchAttempt(id, env) {
   return withOrigin(env.ORIGIN, async (store) => {
     const attempt = await store.claim(id);
@@ -33,11 +46,7 @@ export default {
           });
           if ((result.terminal && ['success','failed','exhausted'].includes(result.outcome)) ||
               (result.settled && ['success','failed','pending'].includes(result.outcome))) {
-            message.ack();
-            // Optional receipt for the isolated local workerd fixture only.
-            if (env.MLFLOW_ACK_RECEIPT) await env.MLFLOW_ACK_RECEIPT.fetch('https://receipt.example.invalid/', {
-              method:'POST', body:JSON.stringify({id, outcome:result.outcome, terminal:result.terminal === true}),
-            });
+            await acknowledgeMlflow(message, env.MLFLOW_ACK_RECEIPT, id, result);
           } else message.retry();
         } catch { message.retry(); }
         continue;

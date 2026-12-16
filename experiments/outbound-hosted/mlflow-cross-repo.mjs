@@ -14,7 +14,7 @@ import {sendLocal} from './mlflow-local-sender.mjs';
 if (!process.env.TENJIN_REPO || !process.env.LOCAL_POSTGRES_URL) throw Error('local Tenjin repository and PostgreSQL URL required');
 if (process.env.TENJIN_R2_LIVE !== '0') throw Error('live R2 must be disabled');
 const target = new URL(process.env.LOCAL_POSTGRES_URL);
-if (target.protocol !== 'postgresql:' || target.hostname !== '127.0.0.1' || target.pathname !== '/fixture') throw Error('disposable loopback database required');
+if (target.protocol !== 'postgresql:' || target.hostname !== '127.0.0.1' || target.pathname !== '/fixture' || target.search || target.hash) throw Error('disposable loopback database without URL options required');
 const root = resolve(process.env.TENJIN_REPO);
 const {admit} = await import(pathToFileURL(root + '/workers/core/hook-state.mjs'));
 const sqlite = new DatabaseSync(':memory:');
