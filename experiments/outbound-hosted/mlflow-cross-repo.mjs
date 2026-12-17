@@ -14,7 +14,7 @@ import {sendLocal} from './mlflow-local-sender.mjs';
 if (!process.env.TENJIN_REPO || !process.env.LOCAL_POSTGRES_URL) throw Error('local Tenjin repository and PostgreSQL URL required');
 if (process.env.TENJIN_R2_LIVE !== '0') throw Error('live R2 must be disabled');
 const target = new URL(process.env.LOCAL_POSTGRES_URL);
-if (target.protocol !== 'postgresql:' || target.hostname !== '127.0.0.1' || target.pathname !== '/fixture') throw Error('disposable loopback database required');
+if (target.protocol !== 'postgresql:' || target.hostname !== '127.0.0.1' || target.pathname !== '/fixture' || target.search || target.hash) throw Error('disposable loopback database without URL options required');
 const root = resolve(process.env.TENJIN_REPO);
 const {admit} = await import(pathToFileURL(root + '/workers/core/hook-state.mjs'));
 const sqlite = new DatabaseSync(':memory:');
@@ -48,7 +48,7 @@ try {
   const receiver2 = `http://127.0.0.1:${server2.address().port}/receiver`;
   for (const file of ['workers/core/schema.sql','workers/core/tracking.sql','workers/core/artifacts.sql',
     'workers/core/registry.sql','workers/core/migrations/0004_local_transactions.sql',
-    'workers/core/migrations/0007_hook_receipts.sql']) sqlite.exec(readFileSync(root+'/'+file,'utf8'));
+    'workers/core/migrations/0007_hook_receipts.sql','workers/core/migrations/0011_hook_transport_projection.sql']) sqlite.exec(readFileSync(root+'/'+file,'utf8'));
   sqlite.exec("INSERT INTO webhook_subscriptions VALUES ('a',1,'registered_model.created',1),('b',1,'registered_model.created',1)");
   sqlite.exec("INSERT INTO registered_models(name,created_at,actor_id) VALUES ('model',1,'fixture')");
   const event = sqlite.prepare('SELECT * FROM hook_event_snapshots').get();

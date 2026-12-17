@@ -11,7 +11,7 @@ import {dispatchMlflow} from './mlflow-dispatch.mjs';
 
 if (process.env.TENJIN_R2_LIVE !== '0' || !process.env.LOCAL_POSTGRES_URL) throw Error('local fixture settings required');
 const target = new URL(process.env.LOCAL_POSTGRES_URL);
-if (target.protocol !== 'postgresql:' || target.hostname !== '127.0.0.1' || target.pathname !== '/fixture') throw Error('disposable loopback database required');
+if (target.protocol !== 'postgresql:' || target.hostname !== '127.0.0.1' || target.pathname !== '/fixture' || target.search || target.hash) throw Error('disposable loopback database without URL options required');
 const schema = 'fixture_' + randomUUID().replaceAll('-','');
 const client = new pg.Client({connectionString:process.env.LOCAL_POSTGRES_URL});
 const connection = new URL(process.env.LOCAL_POSTGRES_URL);
