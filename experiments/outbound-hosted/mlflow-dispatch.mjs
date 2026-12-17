@@ -5,10 +5,13 @@ import {retryDelay} from './mlflow-retry.mjs';
 // Fixture-only service bindings. The reserved names cannot address a hosted
 // external destination and this code has no ambient fetch fallback.
 export async function dispatchMlflow({store,attempt,env,clock,random=Math.random}) {
+  const secondary = attempt.subscriber === env.MLFLOW_SECONDARY_SUBSCRIBER && !!env.RECEIVER_B;
+  const receiverUrl = secondary ? env.MLFLOW_RECEIVER_URL_B : env.MLFLOW_RECEIVER_URL;
+  const receiverBinding = secondary ? env.RECEIVER_B : env.RECEIVER;
   let receiver;
   try {
-    receiver = new URL(env.MLFLOW_RECEIVER_URL);
-    if (receiver.protocol !== 'https:' || receiver.hostname !== 'mlflow-receiver.example.invalid' || receiver.port || receiver.username || receiver.password || receiver.search || receiver.hash || receiver.href !== env.MLFLOW_RECEIVER_URL || !env.RECEIVER) return {outcome:'held'};
+    receiver = new URL(receiverUrl);
+    if (receiver.protocol !== 'https:' || receiver.hostname !== 'mlflow-receiver.example.invalid' || receiver.port || receiver.username || receiver.password || receiver.search || receiver.hash || receiver.href !== receiverUrl || !receiverBinding) return {outcome:'held'};
   } catch { return {outcome:'held'}; }
   let key = null;
   if (attempt.signing_key_ref !== null) {
@@ -25,7 +28,7 @@ export async function dispatchMlflow({store,attempt,env,clock,random=Math.random
     if (!started || started.policy_receiver !== receiver.href || started.policy_key_ref !== attempt.signing_key_ref || started.signing_key_ref !== attempt.signing_key_ref) return {outcome:'held'};
     const headers = mlflowHeaders({deliveryId:started.id,timestamp:Math.floor(clock()/1000),payload:started.body,key:key?.toString('utf8') ?? null});
     let response;
-    try { response = await env.RECEIVER.fetch(receiver.href,{method:'POST',headers,body:started.body,redirect:'manual',signal:AbortSignal.timeout(3000)}); }
+    try { response = await receiverBinding.fetch(receiver.href,{method:'POST',headers,body:started.body,redirect:'manual',signal:AbortSignal.timeout(3000)}); }
     catch {
       // The receiver may already have applied the effect. Keep the delivery
       // ID stable and persist a fenced ambiguous receipt before acknowledging.

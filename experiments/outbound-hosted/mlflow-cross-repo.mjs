@@ -16,7 +16,7 @@ if (process.env.TENJIN_R2_LIVE !== '0') throw Error('live R2 must be disabled');
 const target = new URL(process.env.LOCAL_POSTGRES_URL);
 if (target.protocol !== 'postgresql:' || target.hostname !== '127.0.0.1' || target.pathname !== '/fixture' || target.search || target.hash) throw Error('disposable loopback database without URL options required');
 const root = resolve(process.env.TENJIN_REPO);
-const {admit} = await import(pathToFileURL(root + '/workers/core/hook-state.mjs'));
+const {admit,bindTransport,projectSettlement} = await import(pathToFileURL(root + '/workers/core/hook-state.mjs'));
 const sqlite = new DatabaseSync(':memory:');
 const d1 = {prepare(sql) { return {bind(...args) { return {
   async run() { return sqlite.prepare(sql).run(...args); },
@@ -69,6 +69,7 @@ try {
     const receipt = await admit(d1,event.event_id,subscriber,1);
     const entry = {id:receipt.delivery_id,subscriber,revision:1,body,timestamp,signingKeyRef:subscriber==='a'?'fixture-key':null};
     assert.ok(await store.admit('scope',entry));
+    assert.equal(await bindTransport(d1,'scope',entry.id,event.event_id,subscriber,1),true);
     assert.ok(await store.admit('scope',entry));
     assert.equal(await store.admit('foreign',entry),null);
     await assert.rejects(() => store.admit('scope',{...entry,body:Buffer.from('{}')}),/conflict/);
@@ -88,11 +89,17 @@ try {
     assert.equal(seen.headers['x-mlflow-timestamp'],'111');
     if (subscriber === 'a') assert.equal(seen.headers['x-mlflow-signature'],'v1,'+createHmac('sha256','fixture-secret').update(`${entry.id}.111.`).update(body).digest('base64'));
     else assert.equal(seen.headers['x-mlflow-signature'],undefined);
+    const authoritative = (await client.query("SELECT d.epoch,d.outcome,r.outcome AS receipt FROM mlflow_delivery d JOIN mlflow_attempt_receipt r ON r.delivery_id=d.id AND r.epoch=d.epoch WHERE d.scope=$1 AND d.id=$2",['scope',entry.id])).rows[0];
+    assert.equal(authoritative.receipt,'success');
+    assert.equal(await projectSettlement(d1,'foreign',entry.id,event.event_id,subscriber,1,0,authoritative.epoch,authoritative.outcome),false);
+    assert.equal(await projectSettlement(d1,'scope',entry.id,event.event_id,subscriber,1,0,authoritative.epoch,authoritative.outcome),true);
+    assert.equal(await projectSettlement(d1,'scope',entry.id,event.event_id,subscriber,1,0,authoritative.epoch+1,'exhausted'),false);
     await store.markDispatched('scope',entry.id);
     assert.equal(await store.settle('scope',entry.id,second.epoch,112,'failed'),false);
   }
   const {rows:[result]} = await client.query("SELECT count(*)::int n FROM mlflow_delivery WHERE outcome='success' AND dispatch");
   assert.equal(result.n,2);
+  assert.equal(sqlite.prepare("SELECT count(*) n FROM hook_receipts WHERE outcome='success' AND transport_scope='scope'").get().n,2);
   await client.query("UPDATE mlflow_policy SET enabled=false WHERE scope='scope' AND subscriber='b'");
   const denied = {id:'disabled',subscriber:'b',revision:1,body,timestamp};
   assert.equal(await store.admit('scope',denied),null);

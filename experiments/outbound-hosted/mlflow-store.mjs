@@ -81,6 +81,14 @@ export function mlflowStore(db) {
       const {rows:[row]} = await db.query('SELECT id,outcome FROM mlflow_delivery WHERE scope=$1 AND id=$2',[scope,id]);
       return row ?? null;
     },
+    async receipt(scope,id) {
+      requireScope(scope);
+      if (!identifier.test(id ?? '')) throw TypeError('invalid identifier');
+      const {rows:[row]}=await db.query(`SELECT d.id,d.scope,d.subscriber,d.revision,r.epoch,r.outcome
+        FROM mlflow_delivery d JOIN mlflow_attempt_receipt r ON r.delivery_id=d.id AND r.epoch=d.epoch
+        WHERE d.scope=$1 AND d.id=$2 AND r.outcome=d.outcome`,[scope,id]);
+      return row ?? null;
+    },
     async due(scope,now,limit=4) {
       requireScope(scope);
       if (!Number.isSafeInteger(now) || !Number.isSafeInteger(limit) || limit<1 || limit>100) throw TypeError('invalid scan');
