@@ -30,6 +30,7 @@ export function mlflowStore(db) {
       const {rows:[row]} = await db.query(`UPDATE mlflow_delivery d SET epoch=d.epoch+1,lease_until=$4
         WHERE d.scope=$1 AND d.id=$2 AND d.outcome='pending' AND d.active AND d.lease_until<=$3 AND d.due_at<=$3
         AND EXISTS (SELECT 1 FROM mlflow_policy p WHERE p.scope=d.scope AND p.subscriber=d.subscriber AND p.revision=d.revision AND p.enabled)
+        AND NOT EXISTS (SELECT 1 FROM mlflow_replay r WHERE r.delivery_id=d.id AND r.guarded)
         RETURNING d.*`,[scope,id,now,until]);
       return row ?? null;
     },
@@ -60,7 +61,8 @@ export function mlflowStore(db) {
         if (policy?.enabled) {
           ({rows:[row]} = await db.query(`UPDATE mlflow_delivery SET started_epoch=epoch, attempts=attempts+1
             WHERE scope=$1 AND id=$2 AND epoch=$3 AND lease_until>$4 AND outcome='pending'
-              AND started_epoch<epoch AND revision=$5 RETURNING *`,[scope,id,epoch,now,policy.revision]));
+              AND started_epoch<epoch AND revision=$5
+              AND NOT EXISTS (SELECT 1 FROM mlflow_replay r WHERE r.delivery_id=mlflow_delivery.id AND r.guarded) RETURNING *`,[scope,id,epoch,now,policy.revision]));
           if (row) await db.query('INSERT INTO mlflow_attempt_start(delivery_id,epoch,started_at) VALUES ($1,$2,$3)',[id,epoch,now]);
         }
         await db.query('COMMIT');
@@ -96,7 +98,8 @@ export function mlflowStore(db) {
       // of the reservation time and consumer lease expiry.
       const {rows}=await db.query(`WITH picked AS (
         SELECT d.id FROM mlflow_delivery d JOIN mlflow_policy p ON p.scope=d.scope AND p.subscriber=d.subscriber
-        WHERE d.scope=$1 AND d.outcome='pending' AND d.active AND d.lease_until<=$2 AND d.due_at<=$2 AND d.hint_after<=$2 AND p.enabled AND p.revision=d.revision
+        WHERE d.scope=$1 AND d.outcome='pending' AND d.active
+        AND NOT EXISTS (SELECT 1 FROM mlflow_replay r WHERE r.delivery_id=d.id AND r.guarded) AND d.lease_until<=$2 AND d.due_at<=$2 AND d.hint_after<=$2 AND p.enabled AND p.revision=d.revision
         ORDER BY d.hint_order,d.due_at,d.id LIMIT $3 FOR UPDATE OF d SKIP LOCKED)
         UPDATE mlflow_delivery d SET hint_after=$2+30, hint_order=nextval('mlflow_hint_order')
         FROM picked WHERE d.id=picked.id RETURNING d.id`,[scope,now,limit]);
@@ -119,10 +122,9 @@ export function mlflowStore(db) {
     async activateReplay(scope,originalId,command) {
       requireScope(scope);
       if (!identifier.test(originalId ?? '') || !identifier.test(command ?? '')) throw TypeError('invalid replay');
-      const {rows:[row]}=await db.query(`UPDATE mlflow_delivery d SET active=true FROM mlflow_replay r,mlflow_policy p
-        WHERE r.scope=$1 AND r.original_id=$2 AND r.command=$3 AND d.id=r.delivery_id AND d.scope=r.scope
-        AND r.guarded AND p.scope=d.scope AND p.subscriber=d.subscriber AND p.enabled AND p.revision=d.revision RETURNING d.id`,[scope,originalId,command]);
-      return row?.id ?? null;
+      // Fail closed: a Tenjin authorization read cannot serialize with a later
+      // policy change in its separate database. Guarded replay is unqualified.
+      return null;
     },
     async replayDetails(scope,id) {
       requireScope(scope);
@@ -132,6 +134,8 @@ export function mlflowStore(db) {
     async replay(scope,originalId,command,prepared=false) {
       requireScope(scope);
       if (!identifier.test(originalId ?? '') || !identifier.test(command ?? '')) throw TypeError('invalid replay');
+      // Direct replay cannot establish Tenjin's current subscription policy.
+      if (!prepared) return null;
       const id=createHash('sha256').update(JSON.stringify([scope,originalId,command])).digest('hex');
       await db.query('BEGIN');
       try {

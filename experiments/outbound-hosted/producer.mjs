@@ -59,10 +59,8 @@ export default {
           const row=await withMlflow(env.ORIGIN,async store=>{const id=await store.replay(scope,data.id,data.command,true);return id ? store.replayDetails(scope,id) : null;});
           return row ? reply(200,row) : reply(403,{id:'Forbidden'});
         }
-        if (url.pathname.endsWith('/replay')) {
-          const id = await withMlflow(env.ORIGIN,store=>store.replay(scope,data.id,data.command));
-          return id ? reply(200,{id}) : reply(403,{id:'Forbidden'});
-        }
+        // The legacy direct replay path bypasses Tenjin's authorization.
+        if (url.pathname.endsWith('/replay')) return reply(403,{id:'Forbidden'});
         if (typeof data.body !== 'string') return reply(400,{id:'InvalidDelivery'});
         const body = Buffer.from(data.body,'base64');
         if (body.toString('base64') !== data.body) return reply(400,{id:'InvalidDelivery'});
