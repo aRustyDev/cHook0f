@@ -27,9 +27,16 @@ function reply(status, result) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.hostname === 'producer.example.invalid' && env.MLFLOW_LOCAL_FIXTURE === '1' && ['/internal/mlflow/delivery','/internal/mlflow/replay'].includes(url.pathname)) {
+    if (url.hostname === 'producer.example.invalid' && env.MLFLOW_LOCAL_FIXTURE === '1' && ['/internal/mlflow/delivery','/internal/mlflow/replay','/internal/mlflow/receipt'].includes(url.pathname)) {
       const scope = producerScope(request,env);
       if (!scope || scope !== env.MLFLOW_SCOPE) return reply(401,{id:'Unauthorized'});
+      if (url.pathname.endsWith('/receipt')) {
+        if (request.method !== 'GET' || [...url.searchParams.keys()].some(key=>key!=='id') || url.searchParams.getAll('id').length!==1) return reply(400,{id:'InvalidReceiptRequest'});
+        try {
+          const row=await withMlflow(env.ORIGIN,store=>store.receipt(scope,url.searchParams.get('id')));
+          return row ? reply(200,row) : reply(404,{id:'NotFound'});
+        } catch(error) { return reply(error instanceof TypeError ? 400 : 503,{id:'ReceiptUnavailable'}); }
+      }
       if (request.method !== 'POST') return reply(404,{id:'NotFound'});
       if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') return reply(415,{id:'UnsupportedMediaType'});
       if (url.pathname.endsWith('/replay')) {
