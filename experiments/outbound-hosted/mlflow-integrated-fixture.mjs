@@ -119,27 +119,19 @@ try {
   assert.equal(await replayTransport(d1,interrupted,scope,token,replayToken,activationToken,original.id,'after-change'),null);
   assert.equal(sqlite.prepare('SELECT count(*) n FROM hook_replay_authorizations WHERE delivery_id=?').get(prepared.id).n,1);
   assert.equal((await client.query('SELECT active FROM mlflow_delivery WHERE id=$1',[prepared.id])).rows[0].active,false);
-  const replay=await replayTransport(d1,producer,scope,token,replayToken,activationToken,original.id,'after-change');
-  assert.equal(replay,prepared.id);
-  assert.equal(await replayTransport(d1,producer,scope,token,replayToken,activationToken,original.id,'after-change'),replay);
-  await queue.send({mlflowDeliveryId:replay});
-  let replayRow;
-  for(let i=0;i<100;i++){replayRow=(await client.query('SELECT outcome FROM mlflow_delivery WHERE id=$1',[replay])).rows[0];if(replayRow?.outcome==='success')break;await delay(100);}
-  assert.equal(replayRow.outcome,'success');
-  assert.equal(await syncTransportReceipt(d1,producer,scope,token,replay),true);
-  assert.equal(sqlite.prepare('SELECT outcome FROM hook_receipts WHERE delivery_id=?').get(replay).outcome,'success');
-  assert.equal(received.filter(x=>x.id===replay && x.binding==='a' && x.body.equals(body)).length,1);
-  // Demonstrate the unresolved cross-database race without waking the row:
-  // Tenjin policy changes after its check, just before remote activation.
+  assert.equal(await replayTransport(d1,producer,scope,token,replayToken,activationToken,original.id,'after-change'),null);
+  await queue.send({mlflowDeliveryId:prepared.id});
+  await delay(300);
+  assert.equal((await client.query('SELECT active,epoch FROM mlflow_delivery WHERE id=$1',[prepared.id])).rows[0].active,false);
+  assert.equal(received.filter(x=>x.id===prepared.id).length,0);
   const policyRace={fetch:async request=>{
     if(new URL(request.url).pathname.endsWith('/replay-activate')) sqlite.exec("INSERT INTO webhook_subscriptions VALUES ('a',3,'registered_model.created',0)");
     return producer.fetch(request);
   }};
-  const raced=await replayTransport(d1,policyRace,scope,token,replayToken,activationToken,original.id,'policy-race');
-  assert.ok(raced);
-  assert.equal((await client.query('SELECT active FROM mlflow_delivery WHERE id=$1',[raced])).rows[0].active,true);
+  assert.equal(await replayTransport(d1,policyRace,scope,token,replayToken,activationToken,original.id,'policy-race'),null);
   assert.equal(sqlite.prepare("SELECT enabled FROM webhook_subscriptions WHERE id='a' ORDER BY revision DESC LIMIT 1").get().enabled,0);
-  console.log('PASS fixture guard and recovery; OBSERVED unresolved stale-authorization activation race');
+  console.log('PASS fixture replay remains disabled across policy changes');
+
 } finally {
   sqlite.close();
   try { if(mf) await mf.dispose(); }

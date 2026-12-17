@@ -30,7 +30,7 @@ export function mlflowStore(db) {
       const {rows:[row]} = await db.query(`UPDATE mlflow_delivery d SET epoch=d.epoch+1,lease_until=$4
         WHERE d.scope=$1 AND d.id=$2 AND d.outcome='pending' AND d.active AND d.lease_until<=$3 AND d.due_at<=$3
         AND EXISTS (SELECT 1 FROM mlflow_policy p WHERE p.scope=d.scope AND p.subscriber=d.subscriber AND p.revision=d.revision AND p.enabled)
-        AND NOT EXISTS (SELECT 1 FROM mlflow_replay r WHERE r.delivery_id=d.id AND r.guarded)
+        AND NOT EXISTS (SELECT 1 FROM mlflow_replay r WHERE r.delivery_id=d.id)
         RETURNING d.*`,[scope,id,now,until]);
       return row ?? null;
     },
@@ -62,7 +62,7 @@ export function mlflowStore(db) {
           ({rows:[row]} = await db.query(`UPDATE mlflow_delivery SET started_epoch=epoch, attempts=attempts+1
             WHERE scope=$1 AND id=$2 AND epoch=$3 AND lease_until>$4 AND outcome='pending'
               AND started_epoch<epoch AND revision=$5
-              AND NOT EXISTS (SELECT 1 FROM mlflow_replay r WHERE r.delivery_id=mlflow_delivery.id AND r.guarded) RETURNING *`,[scope,id,epoch,now,policy.revision]));
+              AND NOT EXISTS (SELECT 1 FROM mlflow_replay r WHERE r.delivery_id=mlflow_delivery.id) RETURNING *`,[scope,id,epoch,now,policy.revision]));
           if (row) await db.query('INSERT INTO mlflow_attempt_start(delivery_id,epoch,started_at) VALUES ($1,$2,$3)',[id,epoch,now]);
         }
         await db.query('COMMIT');
@@ -99,7 +99,7 @@ export function mlflowStore(db) {
       const {rows}=await db.query(`WITH picked AS (
         SELECT d.id FROM mlflow_delivery d JOIN mlflow_policy p ON p.scope=d.scope AND p.subscriber=d.subscriber
         WHERE d.scope=$1 AND d.outcome='pending' AND d.active
-        AND NOT EXISTS (SELECT 1 FROM mlflow_replay r WHERE r.delivery_id=d.id AND r.guarded) AND d.lease_until<=$2 AND d.due_at<=$2 AND d.hint_after<=$2 AND p.enabled AND p.revision=d.revision
+        AND NOT EXISTS (SELECT 1 FROM mlflow_replay r WHERE r.delivery_id=d.id) AND d.lease_until<=$2 AND d.due_at<=$2 AND d.hint_after<=$2 AND p.enabled AND p.revision=d.revision
         ORDER BY d.hint_order,d.due_at,d.id LIMIT $3 FOR UPDATE OF d SKIP LOCKED)
         UPDATE mlflow_delivery d SET hint_after=$2+30, hint_order=nextval('mlflow_hint_order')
         FROM picked WHERE d.id=picked.id RETURNING d.id`,[scope,now,limit]);
