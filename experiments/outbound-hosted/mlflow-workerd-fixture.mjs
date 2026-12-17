@@ -25,7 +25,7 @@ try {
   const token='a'.repeat(43), tokenB='b'.repeat(43), receiver='https://mlflow-receiver.example.invalid/fixture';
   await client.query('INSERT INTO mlflow_policy(scope,subscriber,revision,enabled,receiver,signing_key_ref) VALUES ($1,$2,1,true,$3,NULL)',[scope,'b',receiver]);
   const received=[], acknowledgements=[];
-  const worker = name => ({name,modules:true,scriptPath:process.env.MLFLOW_BUILD_DIR+'/'+name+'.js',compatibilityDate,compatibilityFlags,
+  const worker = name => ({name,modules:true,script:readFileSync(process.env.MLFLOW_BUILD_DIR+'/'+name+'.js','utf8'),compatibilityDate,compatibilityFlags,
     hyperdrives:{ORIGIN:target.href}});
   mf = new Miniflare(convertV4MiniflareOptions({workers:[
     {...worker('producer'),bindings:{SCOPE_A:scope,SCOPE_B:scopeB,PRODUCER_TOKEN_A:token,PRODUCER_TOKEN_B:tokenB,MLFLOW_LOCAL_FIXTURE:'1',MLFLOW_SCOPE:scope}},
