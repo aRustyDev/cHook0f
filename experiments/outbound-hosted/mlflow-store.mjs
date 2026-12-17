@@ -28,7 +28,7 @@ export function mlflowStore(db) {
       requireScope(scope);
       if (!identifier.test(id ?? '') || !Number.isSafeInteger(now) || !Number.isSafeInteger(until) || until <= now) throw TypeError('invalid claim');
       const {rows:[row]} = await db.query(`UPDATE mlflow_delivery d SET epoch=d.epoch+1,lease_until=$4
-        WHERE d.scope=$1 AND d.id=$2 AND d.outcome='pending' AND d.lease_until<=$3 AND d.due_at<=$3
+        WHERE d.scope=$1 AND d.id=$2 AND d.outcome='pending' AND d.active AND d.lease_until<=$3 AND d.due_at<=$3
         AND EXISTS (SELECT 1 FROM mlflow_policy p WHERE p.scope=d.scope AND p.subscriber=d.subscriber AND p.revision=d.revision AND p.enabled)
         RETURNING d.*`,[scope,id,now,until]);
       return row ?? null;
@@ -96,7 +96,7 @@ export function mlflowStore(db) {
       // of the reservation time and consumer lease expiry.
       const {rows}=await db.query(`WITH picked AS (
         SELECT d.id FROM mlflow_delivery d JOIN mlflow_policy p ON p.scope=d.scope AND p.subscriber=d.subscriber
-        WHERE d.scope=$1 AND d.outcome='pending' AND d.lease_until<=$2 AND d.due_at<=$2 AND d.hint_after<=$2 AND p.enabled AND p.revision=d.revision
+        WHERE d.scope=$1 AND d.outcome='pending' AND d.active AND d.lease_until<=$2 AND d.due_at<=$2 AND d.hint_after<=$2 AND p.enabled AND p.revision=d.revision
         ORDER BY d.hint_order,d.due_at,d.id LIMIT $3 FOR UPDATE OF d SKIP LOCKED)
         UPDATE mlflow_delivery d SET hint_after=$2+30, hint_order=nextval('mlflow_hint_order')
         FROM picked WHERE d.id=picked.id RETURNING d.id`,[scope,now,limit]);
@@ -116,7 +116,20 @@ export function mlflowStore(db) {
         SELECT id,epoch,'exhausted','exhausted',$4 FROM updated`,[scope,id,epoch,now]);
       return rowCount===1;
     },
-    async replay(scope,originalId,command) {
+    async activateReplay(scope,originalId,command) {
+      requireScope(scope);
+      if (!identifier.test(originalId ?? '') || !identifier.test(command ?? '')) throw TypeError('invalid replay');
+      const {rows:[row]}=await db.query(`UPDATE mlflow_delivery d SET active=true FROM mlflow_replay r,mlflow_policy p
+        WHERE r.scope=$1 AND r.original_id=$2 AND r.command=$3 AND d.id=r.delivery_id AND d.scope=r.scope
+        AND r.guarded AND p.scope=d.scope AND p.subscriber=d.subscriber AND p.enabled AND p.revision=d.revision RETURNING d.id`,[scope,originalId,command]);
+      return row?.id ?? null;
+    },
+    async replayDetails(scope,id) {
+      requireScope(scope);
+      const {rows:[row]}=await db.query('SELECT id,scope,subscriber,revision FROM mlflow_delivery WHERE scope=$1 AND id=$2',[scope,id]);
+      return row ?? null;
+    },
+    async replay(scope,originalId,command,prepared=false) {
       requireScope(scope);
       if (!identifier.test(originalId ?? '') || !identifier.test(command ?? '')) throw TypeError('invalid replay');
       const id=createHash('sha256').update(JSON.stringify([scope,originalId,command])).digest('hex');
@@ -128,12 +141,12 @@ export function mlflowStore(db) {
         const {rows:[policy]}=await db.query('SELECT * FROM mlflow_policy WHERE scope=$1 AND subscriber=$2 FOR UPDATE',[scope,reference.subscriber]);
         const {rows:[original]}=await db.query('SELECT * FROM mlflow_delivery WHERE scope=$1 AND id=$2 FOR UPDATE',[scope,originalId]);
         if (!original || original.subscriber!==reference.subscriber) { await db.query('ROLLBACK'); return null; }
-        const {rows:[existing]}=await db.query('SELECT delivery_id FROM mlflow_replay WHERE scope=$1 AND original_id=$2 AND command=$3',[scope,originalId,command]);
-        if (existing) { await db.query('COMMIT'); return existing.delivery_id; }
+        const {rows:[existing]}=await db.query('SELECT delivery_id,guarded FROM mlflow_replay WHERE scope=$1 AND original_id=$2 AND command=$3',[scope,originalId,command]);
+        if (existing) { await db.query('COMMIT'); return existing.guarded===prepared ? existing.delivery_id : null; }
         if (!policy?.enabled) { await db.query('ROLLBACK'); return null; }
-        await db.query(`INSERT INTO mlflow_delivery(id,scope,subscriber,revision,body,timestamp,signing_key_ref)
-          VALUES($1,$2,$3,$4,$5,$6,$7)`,[id,scope,original.subscriber,policy.revision,original.body,original.timestamp,policy.signing_key_ref]);
-        await db.query("INSERT INTO mlflow_replay VALUES($1,$2,$3,$4,'fixture-replay-admin')",[scope,originalId,command,id]);
+        await db.query(`INSERT INTO mlflow_delivery(id,scope,subscriber,revision,body,timestamp,signing_key_ref,active)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,[id,scope,original.subscriber,policy.revision,original.body,original.timestamp,policy.signing_key_ref,!prepared]);
+        await db.query("INSERT INTO mlflow_replay VALUES($1,$2,$3,$4,'fixture-replay-admin',$5)",[scope,originalId,command,id,prepared]);
         await db.query('COMMIT');
         return id;
       } catch(error) { await db.query('ROLLBACK'); throw error; }

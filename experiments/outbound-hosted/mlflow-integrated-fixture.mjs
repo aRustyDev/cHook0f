@@ -23,10 +23,10 @@ const client = new pg.Client({connectionString:target.href});
 let created=false, mf;
 const root=resolve(process.env.TENJIN_REPO);
 const {admit,bindTransport,projectSettlement,markDispatched}=await import(pathToFileURL(root+'/workers/core/hook-state.mjs'));
-const {syncTransportReceipt}=await import(pathToFileURL(root+'/workers/core/hook-transport-sync.mjs'));
+const {syncTransportReceipt,replayTransport}=await import(pathToFileURL(root+'/workers/core/hook-transport-sync.mjs'));
 const sqlite=new DatabaseSync(':memory:');
 const d1={prepare(sql){return {bind(...args){return {async run(){return sqlite.prepare(sql).run(...args)},async first(){return sqlite.prepare(sql).get(...args)??null}}}}}};
-for(const file of ['schema.sql','tracking.sql','artifacts.sql','registry.sql','migrations/0004_local_transactions.sql','migrations/0007_hook_receipts.sql','migrations/0011_hook_transport_projection.sql']) sqlite.exec(readFileSync(root+'/workers/core/'+file,'utf8'));
+for(const file of ['schema.sql','tracking.sql','artifacts.sql','registry.sql','migrations/0004_local_transactions.sql','migrations/0007_hook_receipts.sql','migrations/0011_hook_transport_projection.sql','migrations/0013_hook_replay_authorizations.sql']) sqlite.exec(readFileSync(root+'/workers/core/'+file,'utf8'));
 sqlite.exec("INSERT INTO webhook_subscriptions VALUES ('a',1,'registered_model.created',1),('b',1,'registered_model.created',1); INSERT INTO registered_models(name,created_at,actor_id) VALUES ('fixture',1,'fixture')");
 const snapshot=sqlite.prepare('SELECT event_id,event_type,payload,occurred_at FROM hook_event_snapshots').get();
 const event=snapshot.event_id;
@@ -49,7 +49,7 @@ try {
   const worker = name => ({name,modules:true,script:readFileSync(process.env.MLFLOW_BUILD_DIR+'/'+name+'.js','utf8'),compatibilityDate,compatibilityFlags,
     hyperdrives:{ORIGIN:target.href}});
   mf = new Miniflare(convertV4MiniflareOptions({workers:[
-    {...worker('producer'),bindings:{SCOPE_A:scope,SCOPE_B:scopeB,PRODUCER_TOKEN_A:token,PRODUCER_TOKEN_B:tokenB,MLFLOW_LOCAL_FIXTURE:'1',MLFLOW_SCOPE:scope}},
+    {...worker('producer'),bindings:{SCOPE_A:scope,SCOPE_B:scopeB,PRODUCER_TOKEN_A:token,PRODUCER_TOKEN_B:tokenB,MLFLOW_REPLAY_TOKEN:'c'.repeat(43),MLFLOW_ACTIVATION_TOKEN:'d'.repeat(43),MLFLOW_LOCAL_FIXTURE:'1',MLFLOW_SCOPE:scope}},
     {...worker('background'),bindings:{MLFLOW_LOCAL_FIXTURE:'1',MLFLOW_SCOPE:scope,MLFLOW_RECEIVER_URL:receiver,MLFLOW_RECEIVER_URL_B:receiverB,MLFLOW_SECONDARY_SUBSCRIBER:'b'},
       queueProducers:{HINTS:'fixture-hints'},queueConsumers:{'fixture-hints':{maxBatchSize:1,maxBatchTimeout:1,maxRetries:1}},
       serviceBindings:{async RECEIVER(request){received.push({binding:'a',body:Buffer.from(await request.arrayBuffer()),id:request.headers.get('x-mlflow-delivery-id')});return new Response(null,{status:204});},
@@ -102,7 +102,44 @@ try {
   }
   assert.deepEqual(acknowledgements.filter(x=>x.terminal).map(x=>x.id).sort(),entries.map(x=>x.id).sort());
   assert.deepEqual(sqlite.prepare('SELECT outcome,dispatch FROM hook_receipts ORDER BY subscription_id').all().map(x=>({...x})),[{outcome:'success',dispatch:1},{outcome:'success',dispatch:1}]);
-  console.log('PASS Tenjin event receipts, bundled Workers, scoped authoritative settlement and duplicate wakeups');
+  const original=entries[0], replayToken='c'.repeat(43), activationToken='d'.repeat(43);
+  await client.query("UPDATE mlflow_policy SET revision=2 WHERE scope=$1 AND subscriber='a'",[scope]);
+  const post=(path,activation=activationToken)=>producer.fetch('https://producer.example.invalid/internal/mlflow/'+path,{
+    method:'POST',headers:{authorization:'Bearer '+token,'x-mlflow-replay-authorization':'Bearer '+replayToken,
+      'x-mlflow-activation-authorization':'Bearer '+activation,'content-type':'application/json'},body:JSON.stringify({id:original.id,command:'after-change'})});
+  const prepared=await (await post('replay-prepare')).json();
+  assert.equal((await post('replay-activate','e'.repeat(43))).status,403);
+  await queue.send({mlflowDeliveryId:prepared.id});
+  await delay(300);
+  assert.equal((await client.query('SELECT active,epoch FROM mlflow_delivery WHERE id=$1',[prepared.id])).rows[0].active,false);
+  assert.equal(received.filter(x=>x.id===prepared.id).length,0);
+  assert.equal(await replayTransport(d1,producer,scope,token,replayToken,activationToken,original.id,'after-change'),null);
+  sqlite.exec("INSERT INTO webhook_subscriptions VALUES ('a',2,'registered_model.created',1)");
+  const interrupted={fetch:async request=>new URL(request.url).pathname.endsWith('/replay-activate') ? Promise.reject(Error('injected crash')) : producer.fetch(request)};
+  assert.equal(await replayTransport(d1,interrupted,scope,token,replayToken,activationToken,original.id,'after-change'),null);
+  assert.equal(sqlite.prepare('SELECT count(*) n FROM hook_replay_authorizations WHERE delivery_id=?').get(prepared.id).n,1);
+  assert.equal((await client.query('SELECT active FROM mlflow_delivery WHERE id=$1',[prepared.id])).rows[0].active,false);
+  const replay=await replayTransport(d1,producer,scope,token,replayToken,activationToken,original.id,'after-change');
+  assert.equal(replay,prepared.id);
+  assert.equal(await replayTransport(d1,producer,scope,token,replayToken,activationToken,original.id,'after-change'),replay);
+  await queue.send({mlflowDeliveryId:replay});
+  let replayRow;
+  for(let i=0;i<100;i++){replayRow=(await client.query('SELECT outcome FROM mlflow_delivery WHERE id=$1',[replay])).rows[0];if(replayRow?.outcome==='success')break;await delay(100);}
+  assert.equal(replayRow.outcome,'success');
+  assert.equal(await syncTransportReceipt(d1,producer,scope,token,replay),true);
+  assert.equal(sqlite.prepare('SELECT outcome FROM hook_receipts WHERE delivery_id=?').get(replay).outcome,'success');
+  assert.equal(received.filter(x=>x.id===replay && x.binding==='a' && x.body.equals(body)).length,1);
+  // Demonstrate the unresolved cross-database race without waking the row:
+  // Tenjin policy changes after its check, just before remote activation.
+  const policyRace={fetch:async request=>{
+    if(new URL(request.url).pathname.endsWith('/replay-activate')) sqlite.exec("INSERT INTO webhook_subscriptions VALUES ('a',3,'registered_model.created',0)");
+    return producer.fetch(request);
+  }};
+  const raced=await replayTransport(d1,policyRace,scope,token,replayToken,activationToken,original.id,'policy-race');
+  assert.ok(raced);
+  assert.equal((await client.query('SELECT active FROM mlflow_delivery WHERE id=$1',[raced])).rows[0].active,true);
+  assert.equal(sqlite.prepare("SELECT enabled FROM webhook_subscriptions WHERE id='a' ORDER BY revision DESC LIMIT 1").get().enabled,0);
+  console.log('PASS fixture guard and recovery; OBSERVED unresolved stale-authorization activation race');
 } finally {
   sqlite.close();
   try { if(mf) await mf.dispose(); }
