@@ -72,16 +72,30 @@ try {
       await client.query("INSERT INTO mlflow_policy(scope,subscriber,revision,enabled) VALUES ($1,'legacy',1,true)",[scope]);
       await client.query("INSERT INTO mlflow_delivery(id,scope,subscriber,revision,body,timestamp) VALUES ('legacy',$1,'legacy',1,'{}',1)",[scope]);
       if(hadLastResult) await client.query("UPDATE mlflow_delivery SET last_result='ambiguous' WHERE id='legacy'");
+      if(variant!=='sparse') {
+        for (const id of ['legacy-pending','legacy-claimed','legacy-started']) {
+          await client.query("INSERT INTO mlflow_delivery(id,scope,subscriber,revision,body,timestamp,epoch,lease_until,started_epoch) VALUES ($1,$2,'legacy',1,'{}',1,$3,$4,$5)",[id,scope,id==='legacy-pending'?0:1,id==='legacy-pending'?0:110,id==='legacy-started'?1:0]);
+          await client.query("INSERT INTO mlflow_replay(scope,original_id,command,delivery_id,actor) VALUES ($1,'legacy',$2,$2,'old-fixture')",[scope,id]);
+        }
+      }
+
       const upgrade=readFileSync(new URL('./mlflow-fixture-upgrade.sql',import.meta.url),'utf8');
       await client.query(upgrade); await client.query(upgrade);
       let legacyRows=await client.query('SELECT * FROM mlflow_legacy_result');
       assert.equal(legacyRows.rows.length,hadLastResult?1:0);
       if(hadLastResult) assert.deepEqual(legacyRows.rows[0],{delivery_id:'legacy',outcome:'pending',result_class:'ambiguous'});
       const oldStore=mlflowStore(client);
+      if(variant!=='sparse') {
+        assert.equal(await oldStore.claim(scope,'legacy-pending',100,110),null);
+        assert.equal(await oldStore.start(scope,'legacy-claimed',1,101),null);
+        assert.equal((await oldStore.due(scope,100,100)).some(row=>row.id.startsWith('legacy-')),false);
+        assert.equal(await oldStore.settle(scope,'legacy-started',1,102,'success',null,'success'),true);
+      }
+
       const claim=await oldStore.claim(scope,'legacy',100,110);
       await oldStore.start(scope,'legacy',claim.epoch,101);
       assert.equal(await oldStore.settle(scope,'legacy',claim.epoch,102,'success',null,'success'),true);
-      assert.equal((await client.query('SELECT count(*)::int n FROM mlflow_attempt_receipt')).rows[0].n,1);
+      assert.equal((await client.query("SELECT count(*)::int n FROM mlflow_attempt_receipt WHERE delivery_id='legacy'")).rows[0].n,1);
       await client.query(upgrade);
       legacyRows=await client.query('SELECT * FROM mlflow_legacy_result');
       assert.equal(legacyRows.rows.length,hadLastResult?1:0);
@@ -139,36 +153,10 @@ try {
     method:'POST',headers:{authorization:'Bearer '+auth,'x-mlflow-replay-authorization':'Bearer '+credential,'content-type':'application/json'},body:JSON.stringify(data)}),env);
   assert.equal((await replay({id:'signed',command:'one'},'d'.repeat(43))).status,403);
   assert.equal((await replay({id:'signed',command:'one'},'c'.repeat(43),tokenB)).status,401);
-  const replayFirst=await (await replay({id:'signed',command:'one'})).json();
-  assert.notEqual(replayFirst.id,'signed');
-  assert.equal((await (await replay({id:'signed',command:'one'})).json()).id,replayFirst.id);
+  assert.equal((await replay({id:'signed',command:'one'})).status,403);
   await client.query('UPDATE mlflow_policy SET revision=2 WHERE scope=$1 AND subscriber=$2',[scope,'a']);
-  assert.equal((await (await replay({id:'signed',command:'one'})).json()).id,replayFirst.id);
-  const replaySecond=await (await replay({id:'signed',command:'two'})).json();
-  assert.notEqual(replayFirst.id,replaySecond.id);
-  const concurrent = await Promise.all([replay({id:'signed',command:'concurrent'}),replay({id:'signed',command:'concurrent'})]);
-  assert.deepEqual(concurrent.map(response=>response.status),[200,200]);
-  const concurrentIds=await Promise.all(concurrent.map(response=>response.json()));
-  assert.equal(concurrentIds[0].id,concurrentIds[1].id);
-  const result=await client.query('SELECT revision,body FROM mlflow_delivery WHERE id=$1',[replaySecond.id]);
-  assert.equal(result.rows[0].revision,2); assert.deepEqual(result.rows[0].body,body);
-  assert.equal((await client.query('SELECT count(*)::int n FROM mlflow_replay')).rows[0].n,3);
-  // Hold policy as start() does, then force replay to wait on it. The holder
-  // must be able to lock the delivery before releasing policy.
-  await control.query('BEGIN');
-  await control.query('SELECT * FROM mlflow_policy WHERE scope=$1 AND subscriber=$2 FOR UPDATE',[scope,'a']);
-  const pendingReplay=replay({id:'signed',command:'lock-order'});
-  let waiting=false;
-  for(let i=0;i<40;i++) {
-    await control.query('SELECT pg_stat_clear_snapshot()');
-    const waitingRows=await control.query("SELECT count(*)::int n FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE 'SELECT * FROM mlflow_policy WHERE scope=%'");
-    if(waitingRows.rows[0].n>0){waiting=true;break;} await delay(25);
-  }
-  assert.equal(waiting,true,'replay did not wait for policy lock');
-  await control.query("UPDATE mlflow_delivery SET dispatch=dispatch WHERE scope=$1 AND id='signed'",[scope]);
-  await control.query('COMMIT');
-  assert.equal((await pendingReplay).status,200);
-  assert.deepEqual(await send(replaySecond.id),{ack:1,retry:0});
+  assert.equal((await replay({id:'signed',command:'two'})).status,403);
+  assert.equal((await client.query('SELECT count(*)::int n FROM mlflow_replay')).rows[0].n,0);
   const throttle={id:'throttle',subscriber:'a',revision:2,timestamp:1,body:body.toString('base64'),signingKeyRef:'signing-key'};
   assert.equal((await post(throttle)).status,200);
   const beforeRetry=Math.floor(Date.now()/1000);
@@ -208,9 +196,7 @@ try {
   let history=await client.query("SELECT epoch,outcome,result_class,retry_delay::int FROM mlflow_attempt_receipt WHERE delivery_id='ambiguous' ORDER BY epoch");
   assert.deepEqual(history.rows,[{epoch:1,outcome:'pending',result_class:'ambiguous',retry_delay:3},
     {epoch:2,outcome:'success',result_class:'success',retry_delay:null}]);
-  const ambiguousReplay=await (await replay({id:'ambiguous',command:'preserve-history'})).json();
-  assert.ok(ambiguousReplay.id && ambiguousReplay.id!=='ambiguous');
-  assert.equal((await client.query('SELECT original_id FROM mlflow_replay WHERE delivery_id=$1',[ambiguousReplay.id])).rows[0].original_id,'ambiguous');
+  assert.equal((await replay({id:'ambiguous',command:'preserve-history'})).status,403);
   history=await client.query("SELECT epoch,outcome,result_class,retry_delay::int FROM mlflow_attempt_receipt WHERE delivery_id='ambiguous' ORDER BY epoch");
   assert.deepEqual(history.rows,[{epoch:1,outcome:'pending',result_class:'ambiguous',retry_delay:3},
     {epoch:2,outcome:'success',result_class:'success',retry_delay:null}]);

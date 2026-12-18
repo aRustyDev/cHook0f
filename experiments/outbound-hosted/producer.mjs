@@ -27,7 +27,7 @@ function reply(status, result) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.hostname === 'producer.example.invalid' && env.MLFLOW_LOCAL_FIXTURE === '1' && ['/internal/mlflow/delivery','/internal/mlflow/replay','/internal/mlflow/receipt'].includes(url.pathname)) {
+    if (url.hostname === 'producer.example.invalid' && env.MLFLOW_LOCAL_FIXTURE === '1' && ['/internal/mlflow/delivery','/internal/mlflow/replay','/internal/mlflow/replay-prepare','/internal/mlflow/replay-activate','/internal/mlflow/receipt'].includes(url.pathname)) {
       const scope = producerScope(request,env);
       if (!scope || scope !== env.MLFLOW_SCOPE) return reply(401,{id:'Unauthorized'});
       if (url.pathname.endsWith('/receipt')) {
@@ -39,18 +39,28 @@ export default {
       }
       if (request.method !== 'POST') return reply(404,{id:'NotFound'});
       if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') return reply(415,{id:'UnsupportedMediaType'});
-      if (url.pathname.endsWith('/replay')) {
+      if (url.pathname.includes('/replay')) {
         const provided = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(request.headers.get('x-mlflow-replay-authorization') ?? '')?.[1];
         if (!tokenFormat.test(env.MLFLOW_REPLAY_TOKEN ?? '') || !provided || !timingSafeEqual(Buffer.from(provided,'ascii'),Buffer.from(env.MLFLOW_REPLAY_TOKEN,'ascii'))) return reply(403,{id:'Forbidden'});
+      }
+      if (url.pathname.endsWith('/replay-activate')) {
+        const supplied=/^Bearer ([A-Za-z0-9_-]{43})$/.exec(request.headers.get('x-mlflow-activation-authorization') ?? '')?.[1];
+        if (!tokenFormat.test(env.MLFLOW_ACTIVATION_TOKEN ?? '') || !supplied || !timingSafeEqual(Buffer.from(supplied,'ascii'),Buffer.from(env.MLFLOW_ACTIVATION_TOKEN,'ascii'))) return reply(403,{id:'Forbidden'});
       }
       try {
         const bytes = await readBounded(request.body,32768);
         if (bytes === null) return reply(413,{id:'EventTooLarge'});
         const data = JSON.parse(new TextDecoder().decode(bytes));
-        if (url.pathname.endsWith('/replay')) {
-          const id = await withMlflow(env.ORIGIN,store=>store.replay(scope,data.id,data.command));
+        if (url.pathname.endsWith('/replay-activate')) {
+          const id=await withMlflow(env.ORIGIN,store=>store.activateReplay(scope,data.id,data.command));
           return id ? reply(200,{id}) : reply(403,{id:'Forbidden'});
         }
+        if (url.pathname.endsWith('/replay-prepare')) {
+          const row=await withMlflow(env.ORIGIN,async store=>{const id=await store.replay(scope,data.id,data.command,true);return id ? store.replayDetails(scope,id) : null;});
+          return row ? reply(200,row) : reply(403,{id:'Forbidden'});
+        }
+        // The legacy direct replay path bypasses Tenjin's authorization.
+        if (url.pathname.endsWith('/replay')) return reply(403,{id:'Forbidden'});
         if (typeof data.body !== 'string') return reply(400,{id:'InvalidDelivery'});
         const body = Buffer.from(data.body,'base64');
         if (body.toString('base64') !== data.body) return reply(400,{id:'InvalidDelivery'});

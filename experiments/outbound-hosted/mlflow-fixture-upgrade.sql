@@ -11,6 +11,7 @@ ALTER TABLE mlflow_delivery ADD COLUMN IF NOT EXISTS due_at bigint NOT NULL DEFA
 ALTER TABLE mlflow_delivery ADD COLUMN IF NOT EXISTS hint_after bigint NOT NULL DEFAULT 0;
 ALTER TABLE mlflow_delivery ADD COLUMN IF NOT EXISTS hint_order bigint NOT NULL DEFAULT 0;
 ALTER TABLE mlflow_delivery ADD COLUMN IF NOT EXISTS dispatch boolean NOT NULL DEFAULT false;
+ALTER TABLE mlflow_delivery ADD COLUMN IF NOT EXISTS active boolean NOT NULL DEFAULT true;
 SELECT setval('mlflow_hint_order', GREATEST(COALESCE((SELECT max(hint_order) FROM mlflow_delivery),0),
   (SELECT last_value FROM mlflow_hint_order)), true);
 UPDATE mlflow_delivery SET hint_order=nextval('mlflow_hint_order') WHERE hint_order=0;
@@ -20,6 +21,7 @@ CREATE TABLE IF NOT EXISTS mlflow_replay (
   command text NOT NULL, delivery_id text NOT NULL UNIQUE REFERENCES mlflow_delivery(id),
   actor text NOT NULL, PRIMARY KEY(scope,original_id,command)
 );
+ALTER TABLE mlflow_replay ADD COLUMN IF NOT EXISTS guarded boolean NOT NULL DEFAULT false;
 CREATE TABLE IF NOT EXISTS mlflow_attempt_receipt (
   delivery_id text NOT NULL REFERENCES mlflow_delivery(id), epoch integer NOT NULL,
   outcome text NOT NULL, result_class text NOT NULL, recorded_at bigint NOT NULL,
