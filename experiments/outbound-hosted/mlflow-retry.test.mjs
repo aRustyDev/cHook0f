@@ -29,9 +29,9 @@ test('the Worker sender persists the chosen delay with the current fenced attemp
   const receiver='https://mlflow-receiver.example.invalid/fixture';
   const attempt={id:'fixture',epoch:3,signing_key_ref:null};
   let settlement;
-  const store={async start(){return {...attempt,attempts:1,body:Buffer.from('{}'),policy_receiver:receiver,policy_key_ref:null};},
+  const store={async currentStart(){return true;},async start(){return {...attempt,attempts:1,body:Buffer.from('{}'),policy_receiver:receiver,policy_key_ref:null};},
     async settle(...args){settlement=args;return true;}};
-  const env={MLFLOW_SCOPE:'scope',MLFLOW_RECEIVER_URL:receiver,
+  const env={TENJIN_PERMIT_TOKEN:'p'.repeat(43),TENJIN_PERMIT:{async fetch(){return new Response(null,{status:204});}},MLFLOW_SCOPE:'scope',MLFLOW_RECEIVER_URL:receiver,
     RECEIVER:{async fetch(){return new Response(null,{status:429,headers:{'Retry-After':'12'}});}}};
   assert.deepEqual(await dispatchMlflow({store,attempt,env,clock:()=>now*1000,random:()=>0.5}),{outcome:'pending',settled:true,status:429});
   assert.deepEqual(settlement,['scope','fixture',3,now,'pending',12,'retryable_http']);
@@ -40,9 +40,41 @@ test('a lost response persists an ambiguous fenced retry with the same delivery 
   const receiver='https://mlflow-receiver.example.invalid/fixture';
   const attempt={id:'fixture',epoch:3,signing_key_ref:null};
   let settlement;
-  const store={async start(){return {...attempt,attempts:1,body:Buffer.from('{}'),policy_receiver:receiver,policy_key_ref:null};},
+  const store={async currentStart(){return true;},async start(){return {...attempt,attempts:1,body:Buffer.from('{}'),policy_receiver:receiver,policy_key_ref:null};},
     async settle(...args){settlement=args;return true;}};
-  const env={MLFLOW_SCOPE:'scope',MLFLOW_RECEIVER_URL:receiver,RECEIVER:{async fetch(){throw Error('response lost');}}};
+  const env={TENJIN_PERMIT_TOKEN:'p'.repeat(43),TENJIN_PERMIT:{async fetch(){return new Response(null,{status:204});}},MLFLOW_SCOPE:'scope',MLFLOW_RECEIVER_URL:receiver,RECEIVER:{async fetch(){throw Error('response lost');}}};
   assert.deepEqual(await dispatchMlflow({store,attempt,env,clock:()=>now*1000,random:()=>0.5}),{outcome:'pending',settled:true,ambiguous:true});
   assert.deepEqual(settlement,['scope','fixture',3,now,'pending',3,'ambiguous']);
+});
+test('private permit and live fence are required before every synthetic send',async()=>{
+  const receiver='https://mlflow-receiver.example.invalid/fixture';
+  const attempt={id:'fixture',epoch:3,signing_key_ref:null};
+  for (const mode of ['missing','denied','unavailable','stale-before','stale-after','wrong-status']) {
+    let checks=0,sends=0,requests=0;
+    const store={async start(){return {...attempt,attempts:1,body:Buffer.from('{}'),policy_receiver:receiver,policy_key_ref:null};},
+      async currentStart(){checks++; return mode!=='stale-before' && !(mode==='stale-after' && checks===2);},
+      async settle(scope,id,epoch,time,outcome,delay,result){assert.deepEqual([scope,id,epoch,time,outcome,result],['scope','fixture',3,now,'pending','permit_unavailable']); assert.ok(delay>=1 && delay<=60);return true;}};
+    const env={TENJIN_PERMIT_TOKEN:'p'.repeat(43),MLFLOW_SCOPE:'scope',MLFLOW_RECEIVER_URL:receiver,RECEIVER:{async fetch(){sends++;return new Response(null,{status:204});}}};
+    if (mode!=='missing') env.TENJIN_PERMIT={async fetch(url,options){requests++; assert.equal(url,'https://tenjin-permit.example.invalid/start'); assert.deepEqual(JSON.parse(options.body),{scope:'scope',id:'fixture',epoch:3}); if(mode==='unavailable') throw Error('outage'); return new Response(null,{status:mode==='denied'?403:mode==='wrong-status'?200:204});}};
+    assert.deepEqual(await dispatchMlflow({store,attempt,env,clock:()=>now*1000}),mode.startsWith('stale-')?{outcome:'held'}:{outcome:'pending',settled:true,permitUnavailable:true},mode);
+    assert.equal(sends,0,mode);
+    if(mode==='stale-before') assert.equal(requests,0);
+  }
+});
+
+test('permit denial and outage never repeat an ambiguous settlement',async()=>{
+  const receiver='https://mlflow-receiver.example.invalid/fixture';
+  const attempt={id:'fixture',epoch:3,signing_key_ref:null};
+  for (const mode of ['denied','unavailable']) {
+    let settlements=0,sends=0,committed=false;
+    const error=new Error('settlement response lost after commit');
+    const store={async start(){return {...attempt,attempts:1,body:Buffer.from('{}'),policy_receiver:receiver,policy_key_ref:null};},
+      async currentStart(){return true;},
+      async settle(){settlements++;committed=true;throw error;}};
+    const env={TENJIN_PERMIT_TOKEN:'p'.repeat(43),MLFLOW_SCOPE:'scope',MLFLOW_RECEIVER_URL:receiver,
+      TENJIN_PERMIT:{async fetch(){if(mode==='unavailable')throw Error('outage');return new Response(null,{status:403});}},
+      RECEIVER:{async fetch(){sends++;return new Response(null,{status:204});}}};
+    await assert.rejects(dispatchMlflow({store,attempt,env,clock:()=>now*1000}),err=>err===error);
+    assert.equal(committed,true); assert.equal(settlements,1); assert.equal(sends,0);
+  }
 });

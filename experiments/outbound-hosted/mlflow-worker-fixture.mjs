@@ -119,6 +119,8 @@ try {
   const env = {ORIGIN:{connectionString:connection.href},SCOPE_A:scope,SCOPE_B:scopeB,
     PRODUCER_TOKEN_A:token,PRODUCER_TOKEN_B:tokenB,MLFLOW_LOCAL_FIXTURE:'1',MLFLOW_SCOPE:scope,
     MLFLOW_RECEIVER_URL:receiver,MLFLOW_SIGNER_URL:signerUrl,MLFLOW_SIGNER_REF:'signing-key',MLFLOW_SIGNER_VERSION:'1',SIGNER_TOKEN:'synthetic',MLFLOW_REPLAY_TOKEN:'c'.repeat(43),
+    // Standalone transport fixture: synthetic allow; joined test uses Tenjin.
+    TENJIN_PERMIT_TOKEN:'p'.repeat(43),TENJIN_PERMIT:{async fetch(){return new Response(null,{status:204});}},
     HINTS:{async send(message){hints.push(message);}},
     RECEIVER:{async fetch(url,init){ received.push({url,headers:init.headers,body:Buffer.from(init.body)}); const id=init.headers['x-mlflow-delivery-id'], tries=received.filter(r=>r.headers['x-mlflow-delivery-id']===id).length; if(id==='ambiguous' && tries===1) throw Error('receiver effect before response loss'); return new Response(null,id==='throttle' && tries===1?{status:429,headers:{'Retry-After':'18'}}:{status:204}); }},
     SIGNER:{async fetch(){ return signerDeny.value ? new Response(null,{status:404}) : Response.json({data:{metadata:{version:1},data:{key:signingKey}}},{headers:{'cache-control':'no-store'}}); }}};
@@ -131,6 +133,18 @@ try {
     await background.queue({messages:[{body:{mlflowDeliveryId:id},ack(){state.ack++;},retry(){state.retry++;}}]},env);
     return state;
   };
+  // A denied permit persists a bounded retry without a receiver effect.
+  assert.equal((await post({id:'permit-denied',subscriber:'b',revision:1,timestamp:1,body:body.toString('base64')})).status,200);
+  const allowPermit=env.TENJIN_PERMIT;
+  env.TENJIN_PERMIT={async fetch(){return new Response(null,{status:403});}};
+  assert.deepEqual(await send('permit-denied'),{ack:1,retry:0});
+  const denied=(await client.query("SELECT d.attempts,d.outcome,r.result_class,r.retry_delay FROM mlflow_delivery d JOIN mlflow_attempt_receipt r ON r.delivery_id=d.id WHERE d.id='permit-denied'")).rows[0];
+  assert.equal(denied.attempts,1); assert.equal(denied.outcome,'pending'); assert.equal(denied.result_class,'permit_unavailable');
+  assert.ok(Number(denied.retry_delay)>=1 && Number(denied.retry_delay)<=60); assert.equal(received.length,0);
+  await client.query("DELETE FROM mlflow_attempt_receipt WHERE delivery_id='permit-denied'");
+  await client.query("DELETE FROM mlflow_attempt_start WHERE delivery_id='permit-denied'");
+  await client.query("DELETE FROM mlflow_delivery WHERE id='permit-denied'");
+  env.TENJIN_PERMIT=allowPermit;
   for (const [id,subscriber,signingKeyRef] of [['signed','a','signing-key'],['unsigned','b',null]]) {
     const data={id,subscriber,revision:1,timestamp:1,body:body.toString('base64'),signingKeyRef};
     assert.equal((await post(data,tokenB)).status,401);

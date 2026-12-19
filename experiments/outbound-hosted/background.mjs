@@ -1,3 +1,4 @@
+import { observed, dispatchOutcome } from './observability.mjs';
 import { withOrigin, withMlflow } from './database.mjs';
 import { dispatch } from './dispatch.mjs';
 import { dispatchMlflow } from './mlflow-dispatch.mjs';
@@ -28,12 +29,12 @@ function dispatchAttempt(id, env) {
       receiverUrl: env.RECEIVER_URL, signerUrl: env.SIGNER_URL, signerToken: env.SIGNER_TOKEN,
       scope: env.SIGNING_SCOPE,
     });
-    console.info('aethersprite_dispatch', {id, epoch: attempt.epoch, outcome: result.outcome, settled: result.settled ?? false});
+    try { console.info('aethersprite_dispatch', {outcome: dispatchOutcome(result.outcome), settled: result.settled === true}); } catch {}
   });
 }
 
 export default {
-  async queue(batch, env) {
+  queue: observed('dispatch', 'queue', async (batch, env) => {
     for (const message of batch.messages) {
       if (env.MLFLOW_LOCAL_FIXTURE === '1' && typeof message.body?.mlflowDeliveryId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(message.body.mlflowDeliveryId)) {
         try {
@@ -63,8 +64,8 @@ export default {
         message.retry();
       }
     }
-  },
-  async scheduled(_controller, env) {
+  }),
+  scheduled: observed('repair', 'scheduled', async (_controller, env) => {
     if (env.MLFLOW_LOCAL_FIXTURE === '1') {
       const now = Math.floor(Date.now()/1000);
       const due = await withMlflow(env.ORIGIN,store=>store.due(env.MLFLOW_SCOPE,now,scanLimit));
@@ -72,7 +73,7 @@ export default {
         try { await env.HINTS.send({mlflowDeliveryId:row.id}); }
         catch {
           await withMlflow(env.ORIGIN,store=>store.releaseHint(env.MLFLOW_SCOPE,row.id,now));
-          console.warn('mlflow_hint_unconfirmed');
+          try { console.warn('mlflow_hint_unconfirmed'); } catch {}
         }
       }
     }
@@ -85,7 +86,7 @@ export default {
           continue;
         } catch {
           // The committed SQL row remains authoritative during a broker outage.
-          console.warn('aethersprite_hint_unconfirmed', {id});
+          try { console.warn('aethersprite_hint_unconfirmed'); } catch {}
         }
       } else if (Number(publishedAt) > Date.now() - hintGrace) {
         continue;
@@ -93,8 +94,8 @@ export default {
       try {
         await dispatchAttempt(id, env);
       } catch {
-        console.warn('aethersprite_repair_unsettled', {id});
+        try { console.warn('aethersprite_repair_unsettled'); } catch {}
       }
     }
-  },
+  }),
 };

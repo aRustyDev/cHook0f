@@ -26,6 +26,25 @@ export async function dispatchMlflow({store,attempt,env,clock,random=Math.random
   try {
     const started = await store.start(env.MLFLOW_SCOPE,attempt.id,attempt.epoch,Math.floor(clock()/1000));
     if (!started || started.policy_receiver !== receiver.href || started.policy_key_ref !== attempt.signing_key_ref || started.signing_key_ref !== attempt.signing_key_ref) return {outcome:'held'};
+    // start() has recorded an attempt. Failed authorization is settled as a
+    // bounded-delay retry, without contacting the receiver. Retries continue
+    // until policy changes or the surrounding fixture is stopped.
+    const deferPermit = async () => {
+      const now = Math.floor(clock()/1000);
+      const delay = retryDelay({attempts:started.attempts,status:500,retryAfter:null,now,random});
+      const settled = await store.settle(env.MLFLOW_SCOPE,attempt.id,attempt.epoch,now,'pending',delay,'permit_unavailable');
+      return {outcome:'pending',settled,permitUnavailable:true};
+    };
+    if (typeof env.TENJIN_PERMIT?.fetch !== 'function' || !/^[A-Za-z0-9_-]{43}$/.test(env.TENJIN_PERMIT_TOKEN ?? '') || typeof store.currentStart !== 'function') return await deferPermit();
+    if (!await store.currentStart(env.MLFLOW_SCOPE,attempt.id,attempt.epoch,Math.floor(clock()/1000))) return {outcome:'held'};
+    let permit;
+    try {
+      permit = await env.TENJIN_PERMIT.fetch('https://tenjin-permit.example.invalid/start',{
+        method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+env.TENJIN_PERMIT_TOKEN},
+        body:JSON.stringify({scope:env.MLFLOW_SCOPE,id:attempt.id,epoch:attempt.epoch}),redirect:'manual'});
+    } catch { /* The permit request failed; settle once below. */ }
+    if (permit?.status !== 204) return await deferPermit();
+    if (!await store.currentStart(env.MLFLOW_SCOPE,attempt.id,attempt.epoch,Math.floor(clock()/1000))) return {outcome:'held'};
     const headers = mlflowHeaders({deliveryId:started.id,timestamp:Math.floor(clock()/1000),payload:started.body,key:key?.toString('utf8') ?? null});
     let response;
     try { response = await receiverBinding.fetch(receiver.href,{method:'POST',headers,body:started.body,redirect:'manual',signal:AbortSignal.timeout(3000)}); }

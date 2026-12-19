@@ -1,3 +1,4 @@
+import { observed } from './observability.mjs';
 import { timingSafeEqual } from 'node:crypto';
 import { readBounded } from './body.mjs';
 import { withOrigin, withMlflow } from './database.mjs';
@@ -25,7 +26,7 @@ function reply(status, result) {
 }
 
 export default {
-  async fetch(request, env) {
+  fetch: observed('producer', 'fetch', async (request, env) => {
     const url = new URL(request.url);
     if (url.hostname === 'producer.example.invalid' && env.MLFLOW_LOCAL_FIXTURE === '1' && ['/internal/mlflow/delivery','/internal/mlflow/replay','/internal/mlflow/replay-prepare','/internal/mlflow/replay-activate','/internal/mlflow/receipt'].includes(url.pathname)) {
       const scope = producerScope(request,env);
@@ -88,5 +89,5 @@ export default {
     } catch {
       return reply(503, {id: 'TemporarilyUnavailable'});
     }
-  },
+  }),
 };
