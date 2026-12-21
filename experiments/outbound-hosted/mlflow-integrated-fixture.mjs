@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {mlflowStore} from './mlflow-store.mjs';
 import {pathToFileURL} from 'node:url';
 import {resolve} from 'node:path';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,createHmac} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {Miniflare,convertV4MiniflareOptions} from 'miniflare';
@@ -31,16 +31,18 @@ try {
   await client.query(readFileSync(new URL('./mlflow-store.sql',import.meta.url),'utf8'));
   const token='a'.repeat(43), tokenB='b'.repeat(43), receiver='https://mlflow-receiver.example.invalid/fixture', receiverB='https://mlflow-receiver.example.invalid/fixture-b';
   for(const sub of ['a','b']) await client.query('INSERT INTO mlflow_policy(scope,subscriber,revision,enabled,receiver,signing_key_ref) VALUES ($1,$2,1,true,$3,NULL)',[scope,sub,sub==='b'?receiverB:receiver]);
-  const received=[], acknowledgements=[];
+  const received=[], acknowledgements=[], failIds=new Set();
+  const key=Buffer.alloc(32,7).toString('base64');
+  await client.query("UPDATE mlflow_policy SET signing_key_ref='fixture-key' WHERE scope=$1 AND subscriber='a'",[scope]);
   const worker = name => ({name,modules:true,script:readFileSync(process.env.MLFLOW_BUILD_DIR+'/'+name+'.js','utf8'),compatibilityDate,compatibilityFlags,
     hyperdrives:{ORIGIN:target.href}});
   const options=convertV4MiniflareOptions({workers:[
     {...worker('mlflow-start-verifier'),bindings:{MLFLOW_LOCAL_FIXTURE:'1',MLFLOW_SCOPE:scope,TRANSPORT_START_TOKEN:'v'.repeat(43)}},
-    {...worker('producer'),bindings:{SCOPE_A:scope,SCOPE_B:scopeB,PRODUCER_TOKEN_A:token,PRODUCER_TOKEN_B:tokenB,MLFLOW_REPLAY_TOKEN:'c'.repeat(43),MLFLOW_ACTIVATION_TOKEN:'d'.repeat(43),MLFLOW_LOCAL_FIXTURE:'1',MLFLOW_SCOPE:scope}},
-    {...worker('background'),bindings:{MLFLOW_LOCAL_FIXTURE:'1',MLFLOW_SCOPE:scope,TENJIN_PERMIT_TOKEN:'p'.repeat(43),MLFLOW_RECEIVER_URL:receiver,MLFLOW_RECEIVER_URL_B:receiverB,MLFLOW_SECONDARY_SUBSCRIBER:'b'},
+    {...worker('producer'),bindings:{SCOPE_A:scope,SCOPE_B:scopeB,PRODUCER_TOKEN_A:token,PRODUCER_TOKEN_B:tokenB,MLFLOW_REPLAY_TOKEN:'c'.repeat(43),MLFLOW_ACTIVATION_TOKEN:'d'.repeat(43),MLFLOW_LOCAL_FIXTURE:'1',MLFLOW_SCOPE:scope,MLFLOW_SEND_BUDGET:'3'}},
+    {...worker('background'),bindings:{MLFLOW_LOCAL_FIXTURE:'1',MLFLOW_SCOPE:scope,TENJIN_PERMIT_TOKEN:'p'.repeat(43),MLFLOW_RECEIVER_URL:receiver,MLFLOW_RECEIVER_URL_B:receiverB,MLFLOW_SECONDARY_SUBSCRIBER:'b',MLFLOW_SIGNER_URL:'https://mlflow-signer.example.invalid/v1/secret/data/fixture',MLFLOW_SIGNER_REF:'fixture-key',MLFLOW_SIGNER_VERSION:'1',SIGNER_TOKEN:'fixture'},
       queueProducers:{HINTS:'fixture-hints'},queueConsumers:{'fixture-hints':{maxBatchSize:1,maxBatchTimeout:1,maxRetries:1}},
-      serviceBindings:{TENJIN_PERMIT:'tenjin-permit',async RECEIVER(request){received.push({binding:'a',body:Buffer.from(await request.arrayBuffer()),id:request.headers.get('x-mlflow-delivery-id')});return new Response(null,{status:204});},
-        async RECEIVER_B(request){received.push({binding:'b',body:Buffer.from(await request.arrayBuffer()),id:request.headers.get('x-mlflow-delivery-id')});return new Response(null,{status:204});},
+      serviceBindings:{TENJIN_PERMIT:'tenjin-permit',async SIGNER(){return Response.json({data:{data:{key},metadata:{version:1}}},{headers:{'cache-control':'no-store'}});},async RECEIVER(request){received.push({binding:'a',body:Buffer.from(await request.arrayBuffer()),id:request.headers.get('x-mlflow-delivery-id'),timestamp:request.headers.get('x-mlflow-timestamp'),signature:request.headers.get('x-mlflow-signature')});return new Response(null,{status:failIds.has(request.headers.get('x-mlflow-delivery-id'))?503:204});},
+        async RECEIVER_B(request){received.push({binding:'b',body:Buffer.from(await request.arrayBuffer()),id:request.headers.get('x-mlflow-delivery-id'),signature:request.headers.get('x-mlflow-signature')});return new Response(null,{status:204});},
         async MLFLOW_ACK_RECEIPT(request){acknowledgements.push(await request.json());return new Response(null,{status:204});}}},
   ]});
   const modules=['core/hook-permit-worker.mjs','core/hook-transport-permit.mjs','core/hook-state.mjs','observability.mjs'];
@@ -86,7 +88,7 @@ try {
   for(const {sub,id} of entries) {
     const response=await producer.fetch('https://producer.example.invalid/internal/mlflow/delivery',{
       method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},
-      body:JSON.stringify({id,subscriber:sub,revision:1,timestamp,body:body.toString('base64')})});
+      body:JSON.stringify({id,subscriber:sub,revision:1,timestamp,body:body.toString('base64'),signingKeyRef:sub==='a'?'fixture-key':null})});
     assert.equal(response.status,200);
     assert.equal(await syncTransportReceipt(d1,producer,scope,token,id),false);
     await queue.send({mlflowDeliveryId:id});
@@ -119,12 +121,14 @@ try {
     assert.equal(calls.length,1);
     assert.equal(calls[0].binding,sub);
     assert.deepEqual(calls[0].body,body);
+    if(sub==='a') assert.equal(calls[0].signature,'v1,'+createHmac('sha256',key).update(`${id}.${calls[0].timestamp}.`).update(body).digest('base64'));
+    else assert.equal(calls[0].signature,null);
   }
   assert.deepEqual(acknowledgements.filter(x=>x.terminal).map(x=>x.id).sort(),entries.map(x=>x.id).sort());
   assert.deepEqual((await d1.prepare('SELECT outcome,dispatch FROM hook_receipts ORDER BY subscription_id').all()).results,[{outcome:'success',dispatch:1},{outcome:'success',dispatch:1}]);
   assert.equal((await d1.prepare('SELECT count(*) n FROM hook_send_permits').first()).n,2);
   assert.equal((await client.query('SELECT count(*)::int n FROM mlflow_attempt_start WHERE send_authorized_at IS NOT NULL')).rows[0].n,2);
-  console.log('PASS two bound Worker permits, two distinct receivers, late mark, duplicate and terminal projection');
+  console.log('PASS signed and unsigned bound Worker permits, exact bytes, late mark, duplicate and terminal projection');
 
   // Stop at explicit interleavings, without timers or a public test endpoint.
   // These probes invoke the same bound Workers against the same two ledgers.
@@ -142,15 +146,68 @@ try {
     assert.equal(await bindTransport(d1,scope,id,snap.event_id,subscription,1),true);
     const payload=Buffer.from(JSON.stringify({entity:'registered_model',action:'created',timestamp:snap.occurred_at,
       data:{name:label,tags:{},description:''}}));
-    await store.admit(scope,{id,subscriber:subscription,revision:1,body:payload,timestamp:Math.floor(Date.parse(snap.occurred_at)/1000),...overrides});
+    await store.admit(scope,{id,subscriber:subscription,revision:1,body:payload,timestamp:Math.floor(Date.parse(snap.occurred_at)/1000),signingKeyRef:subscription==='a'?'fixture-key':null,...overrides});
     const claim=await store.claim(scope,id,now(),now()+30);
     return store.start(scope,id,claim.epoch,now());
   };
   assert.equal((await checkWorker.fetch('https://mlflow-start.example.invalid/check',{
     method:'POST',headers:{authorization:'Bearer '+'p'.repeat(43)},body:'{}'})).status,403);
+  // Use only bounded labels, timings and counts. Distinguish a verifier
+  // outage from a policy denial without treating a 503 as a passing denial.
+  const denialProbe=async (attempt,label,expected,response,start=performance.now())=>{
+    const {status}=response ?? await permit(attempt);
+    const elapsedMs=Math.round(performance.now()-start);
+    const permits=await d1.prepare('SELECT count(*) n FROM hook_send_permits WHERE delivery_id=?')
+      .bind(attempt.id).first();
+    const {rows:[row]}=await client.query(
+      'SELECT send_authorized_at IS NOT NULL AS sent FROM mlflow_attempt_start WHERE delivery_id=$1 AND epoch=$2',
+      [attempt.id,attempt.epoch]);
+    const deliveries=received.filter(record=>record.id===attempt.id).length;
+    console.log(JSON.stringify({probe:label,status,elapsedMs,permits:permits.n,sent:row?.sent,deliveries}));
+    assert.equal(permits.n,0,label);
+    assert.equal(row?.sent,false,label);
+    assert.equal(deliveries,0,label);
+    assert.equal(status,expected,label);
+  };
   for (const [label,change] of [['altered',{body:Buffer.from('{}')}],['wrong-sub',{subscriber:'b'}],['wrong-time',{timestamp:1}]]) {
     const attempt=await startProbe(label,change);
-    assert.equal((await permit(attempt)).status,403);
+    await denialProbe(attempt,label,403);
+  }
+  if (process.env.MLFLOW_LOCAL_PERMIT_LOCK==='1') {
+    // Isolate contention to this run's disposable database. Require proof
+    // that the read actually waited on our lock before attributing a 503.
+    const attempt=await startProbe('blocked-read',{timestamp:1});
+    await client.query('BEGIN');
+    const waitForRead=async ()=>{
+      for (let i=0;i<100;i++) {
+        const {rows:[wait]}=await client.query(`SELECT EXISTS (
+          SELECT 1 FROM pg_locks WHERE relation='mlflow_attempt_start'::regclass
+            AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
+            AND mode='AccessShareLock' AND NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid))
+        ) AS blocked`);
+        if (wait.blocked) return true;
+        await delay(10);
+      }
+      return false;
+    };
+    let response, blocked, start;
+    try {
+      await client.query("SET LOCAL idle_in_transaction_session_timeout='8s'");
+      await client.query('LOCK TABLE mlflow_attempt_start IN ACCESS EXCLUSIVE MODE NOWAIT');
+      start=performance.now();
+      // Observe both promises immediately, even if the binding fails before
+      // the first lock sample. Finish sampling before releasing the fixture.
+      const [reply,wait]=await Promise.allSettled([permit(attempt),waitForRead()]);
+      assert.equal(reply.status,'fulfilled','permit binding rejected');
+      assert.equal(wait.status,'fulfilled','lock observation failed');
+      response=reply.value;
+      blocked=wait.value;
+    } finally {
+      await client.query('ROLLBACK');
+    }
+    assert.equal(blocked,true,'expected a waiting verifier read');
+    await denialProbe(attempt,'blocked-read',503,response,start);
+    await denialProbe(attempt,'after-release',403);
   }
   const attempt=await startProbe('one-use');
   assert.equal((await permit(attempt,'v'.repeat(43))).status,403);
@@ -208,6 +265,70 @@ try {
   assert.equal((await d1.prepare('SELECT count(*) n FROM hook_send_permits').first()).n,5);
   assert.equal(received.length,2);
   console.log('PASS fixture replay remains disabled across policy changes');
+
+  // A Queue hint and a denied permit are not receiver sends. Three actual
+  // authorized sends consume this delivery's configured budget exactly once.
+  await d1.prepare("INSERT INTO webhook_subscriptions VALUES ('c',1,'registered_model.created',1)").run();
+  await client.query('INSERT INTO mlflow_policy(scope,subscriber,revision,enabled,receiver) VALUES ($1,$2,1,true,$3)',[scope,'c',receiver]);
+  await d1.prepare("INSERT INTO registered_models(name,created_at,actor_id) VALUES ('budget',1,'fixture')").run();
+  const budgetSnap=await d1.prepare("SELECT * FROM hook_event_snapshots WHERE json_extract(payload,'$.name')='budget'").first();
+  const budgetId=(await admit(d1,budgetSnap.event_id,'c',1)).delivery_id;
+  assert.equal(await bindTransport(d1,scope,budgetId,budgetSnap.event_id,'c',1),true);
+  const budgetBody=Buffer.from(JSON.stringify({entity:'registered_model',action:'created',timestamp:budgetSnap.occurred_at,data:{name:'budget',tags:{},description:''}}));
+  const admitted=await producer.fetch('https://producer.example.invalid/internal/mlflow/delivery',{
+    method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},
+    body:JSON.stringify({id:budgetId,subscriber:'c',revision:1,timestamp:Math.floor(Date.parse(budgetSnap.occurred_at)/1000),body:budgetBody.toString('base64')})});
+  assert.equal(admitted.status,200);
+  assert.equal((await client.query('SELECT send_limit FROM mlflow_delivery WHERE id=$1',[budgetId])).rows[0].send_limit,3);
+  const deniedClaim=await store.claim(scope,budgetId,now(),now()+30);
+  assert.ok(await store.start(scope,budgetId,deniedClaim.epoch,now()));
+  assert.equal(await store.settle(scope,budgetId,deniedClaim.epoch,now(),'pending',1,'permit_unavailable'),true);
+  assert.equal((await client.query('SELECT count(*)::int n FROM mlflow_attempt_start WHERE delivery_id=$1 AND send_authorized_at IS NOT NULL',[budgetId])).rows[0].n,0);
+  failIds.add(budgetId);
+  for(let n=1;n<=3;n++) {
+    await client.query('UPDATE mlflow_delivery SET due_at=0,hint_after=0 WHERE id=$1',[budgetId]);
+    await queue.send({mlflowDeliveryId:budgetId});
+    for(let i=0;i<100;i++) {
+      const {rows:[r]}=await client.query('SELECT outcome,lease_until FROM mlflow_delivery WHERE id=$1',[budgetId]);
+      if(Number(r.lease_until)===0 && received.filter(x=>x.id===budgetId).length===n) break;
+      await delay(100);
+    }
+    const {rows:[r]}=await client.query('SELECT outcome FROM mlflow_delivery WHERE id=$1',[budgetId]);
+    assert.equal(r.outcome,n===3?'exhausted':'pending');
+    assert.equal((await client.query('SELECT count(*)::int n FROM mlflow_attempt_start WHERE delivery_id=$1 AND send_authorized_at IS NOT NULL',[budgetId])).rows[0].n,n);
+  }
+  await queue.send({mlflowDeliveryId:budgetId}); await delay(300);
+  assert.equal(received.filter(x=>x.id===budgetId).length,3);
+  const {rows:[final]}=await client.query('SELECT epoch,outcome FROM mlflow_delivery WHERE id=$1',[budgetId]);
+  assert.equal(await store.deadLetter(scope,budgetId,final.epoch,now()),false);
+  assert.equal((await client.query('SELECT count(*)::int n FROM mlflow_attempt_receipt WHERE delivery_id=$1 AND epoch=$2',[budgetId,final.epoch])).rows[0].n,1);
+  assert.equal(await syncTransportReceipt(d1,producer,scope,token,budgetId),true);
+  assert.equal((await d1.prepare('SELECT outcome FROM hook_receipts WHERE delivery_id=?').bind(budgetId).first()).outcome,'exhausted');
+  console.log('PASS configured three-send budget, denied permit and duplicate hint uncharged, one exhausted receipt and late DLQ');
+
+  // A crash after the last committed send authorization is ambiguous. On
+  // lease expiry the repair claim closes the budget, never starting again.
+  await d1.prepare("INSERT INTO registered_models(name,created_at,actor_id) VALUES ('last-lost',1,'fixture')").run();
+  const lostSnap=await d1.prepare("SELECT * FROM hook_event_snapshots WHERE json_extract(payload,'$.name')='last-lost'").first();
+  const lostId=(await admit(d1,lostSnap.event_id,'c',1)).delivery_id;
+  assert.equal(await bindTransport(d1,scope,lostId,lostSnap.event_id,'c',1),true);
+  const lostBody=Buffer.from(JSON.stringify({entity:'registered_model',action:'created',timestamp:lostSnap.occurred_at,data:{name:'last-lost',tags:{},description:''}}));
+  await store.admit(scope,{id:lostId,subscriber:'c',revision:1,body:lostBody,timestamp:Math.floor(Date.parse(lostSnap.occurred_at)/1000),sendBudget:1});
+  const lostClaim=await store.claim(scope,lostId,now(),now()+30);
+  const lostStart=await store.start(scope,lostId,lostClaim.epoch,now());
+  assert.equal((await permit(lostStart)).status,204);
+  assert.equal(await store.authorizeSend(scope,lostStart,now()),true);
+  await client.query("UPDATE mlflow_delivery SET lease_until=0,last_result='retryable_http' WHERE id=$1",[lostId]);
+  assert.equal(await store.claim(scopeB,lostId,now(),now()+30),null);
+  assert.equal((await client.query('SELECT outcome FROM mlflow_delivery WHERE id=$1',[lostId])).rows[0].outcome,'pending');
+  assert.equal(await store.claim(scope,lostId,now(),now()+30),null);
+  const recovered=(await client.query('SELECT outcome,last_result FROM mlflow_delivery WHERE id=$1',[lostId])).rows[0];
+  assert.deepEqual(recovered,{outcome:'exhausted',last_result:'ambiguous'});
+  assert.equal(await store.settle(scope,lostId,lostStart.epoch,now(),'success',null,'success'),false);
+  assert.equal(await store.deadLetter(scope,lostId,lostStart.epoch,now()),false);
+  assert.equal((await client.query('SELECT count(*)::int n FROM mlflow_attempt_receipt WHERE delivery_id=$1',[lostId])).rows[0].n,1);
+  assert.equal(await syncTransportReceipt(d1,producer,scope,token,lostId),true);
+  console.log('PASS expired final authorization recovers once as ambiguous exhaustion, fenced by scope and epoch');
 
 } finally {
   try { if(mf) await mf.dispose(); }

@@ -46,7 +46,7 @@ export default {
             return dispatchMlflow({store,attempt,env,clock:Date.now});
           });
           if ((result.terminal && ['success','failed','exhausted'].includes(result.outcome)) ||
-              (result.settled && ['success','failed','pending'].includes(result.outcome))) {
+              (result.settled && ['success','failed','pending','exhausted'].includes(result.outcome))) {
             await acknowledgeMlflow(message, env.MLFLOW_ACK_RECEIPT, id, result);
           } else message.retry();
         } catch { message.retry(); }

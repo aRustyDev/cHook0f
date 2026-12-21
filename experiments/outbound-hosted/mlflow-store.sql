@@ -10,7 +10,7 @@ CREATE TABLE mlflow_delivery (
   signing_key_ref text, outcome text NOT NULL DEFAULT 'pending', last_result text,
   epoch integer NOT NULL DEFAULT 0, lease_until bigint NOT NULL DEFAULT 0,
   started_epoch integer NOT NULL DEFAULT 0,
-  attempts integer NOT NULL DEFAULT 0, due_at bigint NOT NULL DEFAULT 0,
+  attempts integer NOT NULL DEFAULT 0, send_limit integer NOT NULL DEFAULT 24 CHECK (send_limit BETWEEN 1 AND 1000), due_at bigint NOT NULL DEFAULT 0,
   hint_after bigint NOT NULL DEFAULT 0, hint_order bigint NOT NULL DEFAULT nextval('mlflow_hint_order'),
   dispatch boolean NOT NULL DEFAULT false, active boolean NOT NULL DEFAULT true,
   FOREIGN KEY (scope, subscriber) REFERENCES mlflow_policy(scope, subscriber)

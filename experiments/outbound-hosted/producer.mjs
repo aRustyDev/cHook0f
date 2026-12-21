@@ -67,7 +67,7 @@ export default {
         if (body.toString('base64') !== data.body) return reply(400,{id:'InvalidDelivery'});
         JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(body));
         const row = await withMlflow(env.ORIGIN,store=>store.admit(scope,{id:data.id,subscriber:data.subscriber,
-          revision:data.revision,timestamp:data.timestamp,body,signingKeyRef:data.signingKeyRef ?? null}));
+          revision:data.revision,timestamp:data.timestamp,body,signingKeyRef:data.signingKeyRef ?? null,sendBudget:env.MLFLOW_SEND_BUDGET === undefined ? 24 : Number(env.MLFLOW_SEND_BUDGET)}));
         return row ? reply(200,{id:row.id}) : reply(403,{id:'Forbidden'});
       } catch (error) {
         if (error?.message === 'admission conflict') return reply(409,{id:'Conflict'});
