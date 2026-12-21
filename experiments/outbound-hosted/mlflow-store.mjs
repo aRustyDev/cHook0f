@@ -72,15 +72,40 @@ export function mlflowStore(db) {
         throw error;
       }
     },
-    async currentStart(scope,id,epoch,now) {
+    async currentStart(scope,id,epoch,now,expected=null) {
       requireScope(scope);
       if (!identifier.test(id ?? '') || !Number.isSafeInteger(epoch) || epoch < 1 || !Number.isSafeInteger(now)) throw TypeError('invalid start');
-      const {rows:[row]} = await db.query(`SELECT d.id FROM mlflow_delivery d JOIN mlflow_policy p
+      const {rows:[row]} = await db.query(`SELECT d.id,d.subscriber,d.revision,d.timestamp,d.body FROM mlflow_delivery d JOIN mlflow_policy p
         ON p.scope=d.scope AND p.subscriber=d.subscriber
+        JOIN mlflow_attempt_start a ON a.delivery_id=d.id AND a.epoch=d.epoch
         WHERE d.scope=$1 AND d.id=$2 AND d.epoch=$3 AND d.started_epoch=$3 AND d.lease_until>$4
           AND d.active AND d.outcome='pending' AND p.enabled AND p.revision=d.revision
+          AND a.started_at IS NOT NULL AND a.send_authorized_at IS NULL
           AND NOT EXISTS (SELECT 1 FROM mlflow_replay r WHERE r.delivery_id=d.id)`,[scope,id,epoch,now]);
-      return !!row;
+      return !!row && (!expected || (row.subscriber===expected.subscriber && row.revision===expected.revision &&
+        Number(row.timestamp)===expected.timestamp && createHash('sha256').update(row.body).digest('hex')===expected.bodySha256));
+    },
+    async authorizeSend(scope,started,now) {
+      requireScope(scope);
+      // A single use per epoch. Lock both rows against policy edits and lease
+      // replacement and require room for the 3s receiver timeout. Once this
+      // statement commits, the attempt is in flight even if its reply is lost.
+      const {rowCount}=await db.query(`WITH live AS (
+        SELECT d.id,d.epoch FROM mlflow_delivery d JOIN mlflow_policy p
+          ON p.scope=d.scope AND p.subscriber=d.subscriber
+        WHERE d.scope=$1 AND d.id=$2 AND d.epoch=$3 AND d.started_epoch=d.epoch
+          AND d.active AND d.outcome='pending' AND d.lease_until>$4::bigint+4
+          AND p.enabled AND p.revision=d.revision AND d.revision=$5 AND d.subscriber=$6
+          AND p.receiver=$7 AND p.signing_key_ref IS NOT DISTINCT FROM d.signing_key_ref
+          AND d.signing_key_ref IS NOT DISTINCT FROM $8 AND d.body=$9 AND d.timestamp=$10
+          AND NOT EXISTS (SELECT 1 FROM mlflow_replay r WHERE r.delivery_id=d.id)
+        FOR UPDATE OF p,d NOWAIT
+      ) UPDATE mlflow_attempt_start a SET send_authorized_at=$4
+        FROM live WHERE a.delivery_id=live.id AND a.epoch=live.epoch
+          AND a.started_at IS NOT NULL AND a.send_authorized_at IS NULL`,
+        [scope,started.id,started.epoch,now,started.revision,started.subscriber,started.policy_receiver,
+          started.signing_key_ref,started.body,started.timestamp]);
+      return rowCount===1;
     },
     async markDispatched(scope,id) {
       requireScope(scope);

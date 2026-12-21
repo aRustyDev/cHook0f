@@ -44,8 +44,11 @@ export async function dispatchMlflow({store,attempt,env,clock,random=Math.random
         body:JSON.stringify({scope:env.MLFLOW_SCOPE,id:attempt.id,epoch:attempt.epoch}),redirect:'manual'});
     } catch { /* The permit request failed; settle once below. */ }
     if (permit?.status !== 204) return await deferPermit();
-    if (!await store.currentStart(env.MLFLOW_SCOPE,attempt.id,attempt.epoch,Math.floor(clock()/1000))) return {outcome:'held'};
-    const headers = mlflowHeaders({deliveryId:started.id,timestamp:Math.floor(clock()/1000),payload:started.body,key:key?.toString('utf8') ?? null});
+    if (!await store.authorizeSend(env.MLFLOW_SCOPE,started,Math.floor(clock()/1000))) return {outcome:'held'};
+    const timestamp=Math.floor(clock()/1000);
+    const until=Number(started.lease_until);
+    if (!Number.isSafeInteger(until) || until<=timestamp+3) return {outcome:'held'};
+    const headers = mlflowHeaders({deliveryId:started.id,timestamp,payload:started.body,key:key?.toString('utf8') ?? null});
     let response;
     try { response = await receiverBinding.fetch(receiver.href,{method:'POST',headers,body:started.body,redirect:'manual',signal:AbortSignal.timeout(3000)}); }
     catch {

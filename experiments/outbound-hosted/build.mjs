@@ -14,7 +14,9 @@ const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
 try {
   await mkdir(output, {recursive: true});
   const manifest = {};
-  for (const name of ['producer', 'background']) {
+  const workers = ['producer', 'background'];
+  if (process.env.MLFLOW_BUILD_PRIVATE_FIXTURE === '1') workers.push('mlflow-start-verifier');
+  for (const name of workers) {
     await writeFile(config, JSON.stringify({
       name: 'aethersprite-trial-dry-build', main: name + '.mjs', workers_dev: false, preview_urls: false,
       compatibility_date: compatibilityDate, compatibility_flags: compatibilityFlags,

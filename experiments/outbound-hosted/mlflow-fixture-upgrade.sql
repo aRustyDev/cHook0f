@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS mlflow_attempt_start (
   started_at bigint, PRIMARY KEY(delivery_id,epoch)
 );
 ALTER TABLE mlflow_attempt_start ALTER COLUMN started_at DROP NOT NULL;
+ALTER TABLE mlflow_attempt_start ADD COLUMN IF NOT EXISTS send_authorized_at bigint;
 CREATE TABLE IF NOT EXISTS mlflow_legacy_result (
   delivery_id text PRIMARY KEY REFERENCES mlflow_delivery(id), outcome text NOT NULL, result_class text NOT NULL
 );
