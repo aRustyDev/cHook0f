@@ -148,9 +148,62 @@ try {
   };
   assert.equal((await checkWorker.fetch('https://mlflow-start.example.invalid/check',{
     method:'POST',headers:{authorization:'Bearer '+'p'.repeat(43)},body:'{}'})).status,403);
+  // Use only bounded labels, timings and counts. Distinguish a verifier
+  // outage from a policy denial without treating a 503 as a passing denial.
+  const denialProbe=async (attempt,label,expected,response,start=performance.now())=>{
+    const {status}=response ?? await permit(attempt);
+    const elapsedMs=Math.round(performance.now()-start);
+    const permits=await d1.prepare('SELECT count(*) n FROM hook_send_permits WHERE delivery_id=?')
+      .bind(attempt.id).first();
+    const {rows:[row]}=await client.query(
+      'SELECT send_authorized_at IS NOT NULL AS sent FROM mlflow_attempt_start WHERE delivery_id=$1 AND epoch=$2',
+      [attempt.id,attempt.epoch]);
+    const deliveries=received.filter(record=>record.id===attempt.id).length;
+    console.log(JSON.stringify({probe:label,status,elapsedMs,permits:permits.n,sent:row?.sent,deliveries}));
+    assert.equal(permits.n,0,label);
+    assert.equal(row?.sent,false,label);
+    assert.equal(deliveries,0,label);
+    assert.equal(status,expected,label);
+  };
   for (const [label,change] of [['altered',{body:Buffer.from('{}')}],['wrong-sub',{subscriber:'b'}],['wrong-time',{timestamp:1}]]) {
     const attempt=await startProbe(label,change);
-    assert.equal((await permit(attempt)).status,403);
+    await denialProbe(attempt,label,403);
+  }
+  if (process.env.MLFLOW_LOCAL_PERMIT_LOCK==='1') {
+    // Isolate contention to this run's disposable database. Require proof
+    // that the read actually waited on our lock before attributing a 503.
+    const attempt=await startProbe('blocked-read',{timestamp:1});
+    await client.query('BEGIN');
+    const waitForRead=async ()=>{
+      for (let i=0;i<100;i++) {
+        const {rows:[wait]}=await client.query(`SELECT EXISTS (
+          SELECT 1 FROM pg_locks WHERE relation='mlflow_attempt_start'::regclass
+            AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
+            AND mode='AccessShareLock' AND NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid))
+        ) AS blocked`);
+        if (wait.blocked) return true;
+        await delay(10);
+      }
+      return false;
+    };
+    let response, blocked, start;
+    try {
+      await client.query("SET LOCAL idle_in_transaction_session_timeout='8s'");
+      await client.query('LOCK TABLE mlflow_attempt_start IN ACCESS EXCLUSIVE MODE NOWAIT');
+      start=performance.now();
+      // Observe both promises immediately, even if the binding fails before
+      // the first lock sample. Finish sampling before releasing the fixture.
+      const [reply,wait]=await Promise.allSettled([permit(attempt),waitForRead()]);
+      assert.equal(reply.status,'fulfilled','permit binding rejected');
+      assert.equal(wait.status,'fulfilled','lock observation failed');
+      response=reply.value;
+      blocked=wait.value;
+    } finally {
+      await client.query('ROLLBACK');
+    }
+    assert.equal(blocked,true,'expected a waiting verifier read');
+    await denialProbe(attempt,'blocked-read',503,response,start);
+    await denialProbe(attempt,'after-release',403);
   }
   const attempt=await startProbe('one-use');
   assert.equal((await permit(attempt,'v'.repeat(43))).status,403);
