@@ -27,7 +27,7 @@ CREATE TABLE mlflow_attempt_receipt (
 );
 CREATE TABLE mlflow_attempt_start (
   delivery_id text NOT NULL REFERENCES mlflow_delivery(id), epoch integer NOT NULL,
-  started_at bigint, PRIMARY KEY(delivery_id,epoch)
+  started_at bigint, send_authorized_at bigint, PRIMARY KEY(delivery_id,epoch)
 );
 CREATE TABLE mlflow_legacy_result (
   delivery_id text PRIMARY KEY REFERENCES mlflow_delivery(id),

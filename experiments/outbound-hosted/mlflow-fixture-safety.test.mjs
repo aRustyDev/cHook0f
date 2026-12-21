@@ -4,7 +4,7 @@ import {test} from 'node:test';
 import {acknowledgeMlflow} from './background.mjs';
 
 test('fixture database URL overrides are rejected before connecting', () => {
-  for (const script of ['mlflow-worker-fixture.mjs','mlflow-cross-repo.mjs','mlflow-workerd-fixture.mjs']) {
+  for (const script of ['mlflow-worker-fixture.mjs','mlflow-cross-repo.mjs','mlflow-workerd-fixture.mjs','mlflow-integrated-fixture.mjs']) {
     for (const suffix of ['?host=example.com','?hostaddr=192.0.2.1','#fragment']) {
       const result = spawnSync(process.execPath,[new URL(script,import.meta.url).pathname],{
         env:{...process.env,TENJIN_R2_LIVE:'0',TENJIN_REPO:'/unused',MLFLOW_BUILD_DIR:'/unused',
