@@ -29,9 +29,9 @@ try {
     hyperdrives:{ORIGIN:target.href}});
   mf = new Miniflare(convertV4MiniflareOptions({workers:[
     {...worker('producer'),bindings:{SCOPE_A:scope,SCOPE_B:scopeB,PRODUCER_TOKEN_A:token,PRODUCER_TOKEN_B:tokenB,MLFLOW_LOCAL_FIXTURE:'1',MLFLOW_SCOPE:scope}},
-    {...worker('background'),bindings:{MLFLOW_LOCAL_FIXTURE:'1',MLFLOW_SCOPE:scope,MLFLOW_RECEIVER_URL:receiver},
+    {...worker('background'),bindings:{MLFLOW_LOCAL_FIXTURE:'1',MLFLOW_SCOPE:scope,TENJIN_PERMIT_TOKEN:'p'.repeat(43),MLFLOW_RECEIVER_URL:receiver},
       queueProducers:{HINTS:'fixture-hints'},queueConsumers:{'fixture-hints':{maxBatchSize:1,maxBatchTimeout:1,maxRetries:1}},
-      serviceBindings:{async RECEIVER(request){received.push({body:await request.text(),id:request.headers.get('x-mlflow-delivery-id')});return new Response(null,{status:204});},
+      serviceBindings:{async TENJIN_PERMIT(){return new Response(null,{status:204});},async RECEIVER(request){received.push({body:await request.text(),id:request.headers.get('x-mlflow-delivery-id')});return new Response(null,{status:204});},
         async MLFLOW_ACK_RECEIPT(request){acknowledgements.push(await request.json());return new Response(null,{status:204});}}},
   ]}));
   const producer=await mf.getWorker('producer');

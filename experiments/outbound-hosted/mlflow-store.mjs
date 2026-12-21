@@ -38,7 +38,7 @@ export function mlflowStore(db) {
       requireScope(scope);
       if (!identifier.test(id ?? '') || !Number.isSafeInteger(epoch) || epoch < 1 || !Number.isSafeInteger(now) || !['success','failed','pending'].includes(outcome)) throw TypeError('invalid settlement');
       if (delay !== null && (!Number.isSafeInteger(delay) || delay < 0 || delay > 60 || outcome !== 'pending')) throw TypeError('invalid retry delay');
-      if (resultClass !== null && !((outcome === 'pending' && ['ambiguous','retryable_http'].includes(resultClass)) || (outcome !== 'pending' && resultClass === outcome))) throw TypeError('invalid result class');
+      if (resultClass !== null && !((outcome === 'pending' && ['ambiguous','retryable_http','permit_unavailable'].includes(resultClass)) || (outcome !== 'pending' && resultClass === outcome))) throw TypeError('invalid result class');
       const {rowCount} = await db.query(`WITH updated AS (UPDATE mlflow_delivery SET outcome=$5,lease_until=0,
         last_result=COALESCE($7,last_result),
         due_at=CASE WHEN $5='pending' THEN $4 + COALESCE($6::int, LEAST(60, 1 << LEAST(attempts,5))) ELSE due_at END
@@ -71,6 +71,16 @@ export function mlflowStore(db) {
         await db.query('ROLLBACK');
         throw error;
       }
+    },
+    async currentStart(scope,id,epoch,now) {
+      requireScope(scope);
+      if (!identifier.test(id ?? '') || !Number.isSafeInteger(epoch) || epoch < 1 || !Number.isSafeInteger(now)) throw TypeError('invalid start');
+      const {rows:[row]} = await db.query(`SELECT d.id FROM mlflow_delivery d JOIN mlflow_policy p
+        ON p.scope=d.scope AND p.subscriber=d.subscriber
+        WHERE d.scope=$1 AND d.id=$2 AND d.epoch=$3 AND d.started_epoch=$3 AND d.lease_until>$4
+          AND d.active AND d.outcome='pending' AND p.enabled AND p.revision=d.revision
+          AND NOT EXISTS (SELECT 1 FROM mlflow_replay r WHERE r.delivery_id=d.id)`,[scope,id,epoch,now]);
+      return !!row;
     },
     async markDispatched(scope,id) {
       requireScope(scope);

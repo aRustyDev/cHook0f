@@ -23,10 +23,11 @@ const client = new pg.Client({connectionString:target.href});
 let created=false, mf;
 const root=resolve(process.env.TENJIN_REPO);
 const {admit,bindTransport,projectSettlement,markDispatched}=await import(pathToFileURL(root+'/workers/core/hook-state.mjs'));
+const {transportPermitService}=await import(pathToFileURL(root+'/workers/core/hook-transport-permit.mjs'));
 const {syncTransportReceipt,replayTransport}=await import(pathToFileURL(root+'/workers/core/hook-transport-sync.mjs'));
 const sqlite=new DatabaseSync(':memory:');
 const d1={prepare(sql){return {bind(...args){return {async run(){return sqlite.prepare(sql).run(...args)},async first(){return sqlite.prepare(sql).get(...args)??null}}}}}};
-for(const file of ['schema.sql','tracking.sql','artifacts.sql','registry.sql','migrations/0004_local_transactions.sql','migrations/0007_hook_receipts.sql','migrations/0011_hook_transport_projection.sql','migrations/0013_hook_replay_authorizations.sql']) sqlite.exec(readFileSync(root+'/workers/core/'+file,'utf8'));
+for(const file of ['schema.sql','tracking.sql','artifacts.sql','registry.sql','migrations/0004_local_transactions.sql','migrations/0007_hook_receipts.sql','migrations/0011_hook_transport_projection.sql','migrations/0013_hook_replay_authorizations.sql','migrations/0014_hook_send_permits.sql']) sqlite.exec(readFileSync(root+'/workers/core/'+file,'utf8'));
 sqlite.exec("INSERT INTO webhook_subscriptions VALUES ('a',1,'registered_model.created',1),('b',1,'registered_model.created',1); INSERT INTO registered_models(name,created_at,actor_id) VALUES ('fixture',1,'fixture')");
 const snapshot=sqlite.prepare('SELECT event_id,event_type,payload,occurred_at FROM hook_event_snapshots').get();
 const event=snapshot.event_id;
@@ -50,9 +51,13 @@ try {
     hyperdrives:{ORIGIN:target.href}});
   mf = new Miniflare(convertV4MiniflareOptions({workers:[
     {...worker('producer'),bindings:{SCOPE_A:scope,SCOPE_B:scopeB,PRODUCER_TOKEN_A:token,PRODUCER_TOKEN_B:tokenB,MLFLOW_REPLAY_TOKEN:'c'.repeat(43),MLFLOW_ACTIVATION_TOKEN:'d'.repeat(43),MLFLOW_LOCAL_FIXTURE:'1',MLFLOW_SCOPE:scope}},
-    {...worker('background'),bindings:{MLFLOW_LOCAL_FIXTURE:'1',MLFLOW_SCOPE:scope,MLFLOW_RECEIVER_URL:receiver,MLFLOW_RECEIVER_URL_B:receiverB,MLFLOW_SECONDARY_SUBSCRIBER:'b'},
+    {...worker('background'),bindings:{MLFLOW_LOCAL_FIXTURE:'1',MLFLOW_SCOPE:scope,TENJIN_PERMIT_TOKEN:'p'.repeat(43),MLFLOW_RECEIVER_URL:receiver,MLFLOW_RECEIVER_URL_B:receiverB,MLFLOW_SECONDARY_SUBSCRIBER:'b'},
       queueProducers:{HINTS:'fixture-hints'},queueConsumers:{'fixture-hints':{maxBatchSize:1,maxBatchTimeout:1,maxRetries:1}},
-      serviceBindings:{async RECEIVER(request){received.push({binding:'a',body:Buffer.from(await request.arrayBuffer()),id:request.headers.get('x-mlflow-delivery-id')});return new Response(null,{status:204});},
+      serviceBindings:{async TENJIN_PERMIT(request){return transportPermitService(d1,scope,'p'.repeat(43),async (verifiedScope,id,epoch)=>{
+        const {rows:[row]}=await client.query(`SELECT d.id FROM mlflow_delivery d JOIN mlflow_policy p ON p.scope=d.scope AND p.subscriber=d.subscriber
+          WHERE d.scope=$1 AND d.id=$2 AND d.epoch=$3 AND d.started_epoch=$3 AND d.lease_until>$4 AND d.active AND d.outcome='pending' AND p.enabled AND p.revision=d.revision`,[verifiedScope,id,epoch,Math.floor(Date.now()/1000)]);
+        return !!row;
+      }).fetch(request);},async RECEIVER(request){received.push({binding:'a',body:Buffer.from(await request.arrayBuffer()),id:request.headers.get('x-mlflow-delivery-id')});return new Response(null,{status:204});},
         async RECEIVER_B(request){received.push({binding:'b',body:Buffer.from(await request.arrayBuffer()),id:request.headers.get('x-mlflow-delivery-id')});return new Response(null,{status:204});},
         async MLFLOW_ACK_RECEIPT(request){acknowledgements.push(await request.json());return new Response(null,{status:204});}}},
   ]}));

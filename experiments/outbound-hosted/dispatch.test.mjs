@@ -4,6 +4,7 @@ import { createHmac } from 'node:crypto';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { dispatch } from './dispatch.mjs';
+import { dispatchOutcome } from './observability.mjs';
 
 const signingMaterial = Buffer.alloc(32, 17).toString('base64');
 const receiverUrl = 'https://controlled-receiver.example.invalid/one-event';
@@ -69,6 +70,15 @@ test('signs original bytes with the exact version and bounds the response', asyn
   const signedPrefix = [timestamp, names, h['content-type'], h['x-event-id'], h['x-event-type'], ''].join('.');
   const mac = createHmac('sha256', signingMaterial).update(signedPrefix).update(attempt.payload).digest('hex');
   assert.equal(h['x-hook0-signature'], `t=${timestamp},h=${names},v1=${mac}`);
+});
+
+test('HTTP 400 settles as failed and retains the failed telemetry outcome', async () => {
+  const {input, timeline} = fixture({receiver: () => new Response(null, {status: 400})});
+  const result = await dispatch(input);
+  assert.equal(result.outcome, 'failed');
+  assert.equal(result.settled, true);
+  assert.equal(dispatchOutcome(result.outcome), 'failed');
+  assert.deepEqual(timeline, ['key', 'start', 'send', 'failed']);
 });
 
 test('denied, unavailable, malformed and wrong-version signer results are held before send', async () => {
