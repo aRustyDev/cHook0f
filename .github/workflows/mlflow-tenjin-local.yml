@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: aRustyDev/tenjin
-          ref: 764823a0e98638033ed05b736cd45c6c32acef6e
+          ref: e14ed1dbd83a30dde38d56e912e7a79ba3d31978
           path: tenjin-fixture
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
