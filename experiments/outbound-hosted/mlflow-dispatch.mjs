@@ -55,16 +55,16 @@ export async function dispatchMlflow({store,attempt,env,clock,random=Math.random
       // The receiver may already have applied the effect. Keep the delivery
       // ID stable and persist a fenced ambiguous receipt before acknowledging.
       const now = Math.floor(clock()/1000);
-      const delay = retryDelay({attempts:started.attempts,status:500,retryAfter:null,now,random});
+      const delay = retryDelay({attempts:started.authorized_sends + 1,status:500,retryAfter:null,now,random});
       const settled = await store.settle(env.MLFLOW_SCOPE,attempt.id,attempt.epoch,now,'pending',delay,'ambiguous');
-      return {outcome:'pending',settled,ambiguous:true};
+      return {outcome:started.authorized_sends + 1 >= started.send_limit ? 'exhausted' : 'pending',settled,ambiguous:true};
     }
     await response.body?.cancel();
     const outcome = response.status >= 200 && response.status < 300 ? 'success' : response.status === 429 || response.status >= 500 ? 'pending' : 'failed';
     const now = Math.floor(clock()/1000);
-    const delay = outcome === 'pending' ? retryDelay({attempts:started.attempts,status:response.status,
+    const delay = outcome === 'pending' ? retryDelay({attempts:started.authorized_sends + 1,status:response.status,
       retryAfter:response.headers.get('retry-after'),now,random}) : null;
     const settled = await store.settle(env.MLFLOW_SCOPE,attempt.id,attempt.epoch,now,outcome,delay,outcome === 'pending' ? 'retryable_http' : outcome);
-    return {outcome,settled,status:response.status};
+    return {outcome:outcome==='pending' && started.authorized_sends + 1 >= started.send_limit ? 'exhausted' : outcome,settled,status:response.status};
   } finally { key?.fill(0); }
 }

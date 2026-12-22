@@ -259,11 +259,14 @@ try {
   assert.equal(await store.deadLetter(scope,'dlq',first.epoch,106),false);
   assert.equal(await store.settle(scope,'dlq',fresh.epoch,106,'success'),true);
   assert.equal(await store.deadLetter(scope,'dlq',fresh.epoch,107),false);
-  const exhausted={id:'exhausted',subscriber:'a',revision:2,body,timestamp:1,signingKeyRef:'signing-key'};
+  const exhausted={id:'exhausted',subscriber:'a',revision:2,body,timestamp:1,signingKeyRef:'signing-key',sendBudget:1};
   await store.admit(scope,exhausted);
-  const last=await store.claim(scope,'exhausted',200,220); await store.start(scope,'exhausted',last.epoch,201);
-  assert.equal(await store.deadLetter(scope,'exhausted',last.epoch,202),true);
-  assert.equal(await store.settle(scope,'exhausted',last.epoch,203,'success'),false);
+  const last=await store.claim(scope,'exhausted',200,220); const lastStart=await store.start(scope,'exhausted',last.epoch,201);
+  assert.equal(await store.deadLetter(scope,'exhausted',last.epoch,202),false);
+  assert.equal(await store.authorizeSend(scope,lastStart,202),true);
+  assert.equal(await store.deadLetter(scope,'exhausted',last.epoch,203),false);
+  assert.equal(await store.deadLetter(scope,'exhausted',last.epoch,221),true);
+  assert.equal(await store.settle(scope,'exhausted',last.epoch,222,'success'),false);
   await store.markDispatched(scope,'exhausted');
   assert.equal((await store.get(scope,'exhausted')).outcome,'exhausted');
   const disabled={id:'disabled',subscriber:'b',revision:1,timestamp:1,body:body.toString('base64')};

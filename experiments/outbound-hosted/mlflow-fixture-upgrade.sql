@@ -7,6 +7,7 @@ ALTER TABLE mlflow_delivery ADD COLUMN IF NOT EXISTS epoch integer NOT NULL DEFA
 ALTER TABLE mlflow_delivery ADD COLUMN IF NOT EXISTS lease_until bigint NOT NULL DEFAULT 0;
 ALTER TABLE mlflow_delivery ADD COLUMN IF NOT EXISTS started_epoch integer NOT NULL DEFAULT 0;
 ALTER TABLE mlflow_delivery ADD COLUMN IF NOT EXISTS attempts integer NOT NULL DEFAULT 0;
+ALTER TABLE mlflow_delivery ADD COLUMN IF NOT EXISTS send_limit integer NOT NULL DEFAULT 24 CHECK (send_limit BETWEEN 1 AND 1000);
 ALTER TABLE mlflow_delivery ADD COLUMN IF NOT EXISTS due_at bigint NOT NULL DEFAULT 0;
 ALTER TABLE mlflow_delivery ADD COLUMN IF NOT EXISTS hint_after bigint NOT NULL DEFAULT 0;
 ALTER TABLE mlflow_delivery ADD COLUMN IF NOT EXISTS hint_order bigint NOT NULL DEFAULT 0;
