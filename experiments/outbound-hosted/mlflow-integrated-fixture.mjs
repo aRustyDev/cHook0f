@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {mlflowStore} from './mlflow-store.mjs';
+import {dispatchMlflow} from './mlflow-dispatch.mjs';
 import {pathToFileURL} from 'node:url';
 import {resolve} from 'node:path';
 import {randomUUID,createHmac} from 'node:crypto';
@@ -329,6 +330,94 @@ try {
   assert.equal((await client.query('SELECT count(*)::int n FROM mlflow_attempt_receipt WHERE delivery_id=$1',[lostId])).rows[0].n,1);
   assert.equal(await syncTransportReceipt(d1,producer,scope,token,lostId),true);
   console.log('PASS expired final authorization recovers once as ambiguous exhaustion, fenced by scope and epoch');
+
+  // Run a real Queue consumer after Tenjin withdraws the subscription. The
+  // fixture's PostgreSQL policy remains enabled throughout this case.
+  await d1.prepare("INSERT INTO webhook_subscriptions VALUES ('d',1,'registered_model.created',1)").run();
+  await client.query('INSERT INTO mlflow_policy(scope,subscriber,revision,enabled,receiver) VALUES ($1,$2,1,true,$3)',[scope,'d',receiver]);
+  await d1.prepare("INSERT INTO registered_models(name,created_at,actor_id) VALUES ('wake-withdrawn',1,'fixture')").run();
+  const wakeSnapshot=await d1.prepare("SELECT * FROM hook_event_snapshots WHERE json_extract(payload,'$.name')='wake-withdrawn'").first();
+  const wakeId=(await admit(d1,wakeSnapshot.event_id,'d',1)).delivery_id;
+  assert.equal(await bindTransport(d1,scope,wakeId,wakeSnapshot.event_id,'d',1),true);
+  const wakeBody=Buffer.from(JSON.stringify({entity:'registered_model',action:'created',timestamp:wakeSnapshot.occurred_at,
+    data:{name:'wake-withdrawn',tags:{},description:''}}));
+  const wakeAdmitted=await producer.fetch('https://producer.example.invalid/internal/mlflow/delivery',{
+    method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},
+    body:JSON.stringify({id:wakeId,subscriber:'d',revision:1,timestamp:Math.floor(Date.parse(wakeSnapshot.occurred_at)/1000),body:wakeBody.toString('base64')})});
+  assert.equal(wakeAdmitted.status,200);
+  await d1.prepare("UPDATE webhook_subscriptions SET enabled=0 WHERE id='d' AND revision=1").run();
+  await queue.send({mlflowDeliveryId:wakeId});
+  for (let i=0;i<100 && !acknowledgements.some(item=>item.id===wakeId);i++) await delay(100);
+  assert.ok(acknowledgements.some(item=>item.id===wakeId && item.outcome==='pending'));
+  const held=(await client.query('SELECT d.outcome,d.last_result,d.lease_until,(SELECT count(*)::int FROM mlflow_attempt_start s WHERE s.delivery_id=d.id AND s.send_authorized_at IS NOT NULL) AS authorized FROM mlflow_delivery d WHERE d.id=$1',[wakeId])).rows[0];
+  assert.equal(held.outcome,'pending');
+  assert.equal(held.last_result,'permit_unavailable');
+  assert.equal(Number(held.lease_until),0);
+  assert.equal(held.authorized,0);
+  assert.equal((await d1.prepare('SELECT count(*) n FROM hook_send_permits WHERE delivery_id=?').bind(wakeId).first()).n,0);
+  assert.equal(received.filter(record=>record.id===wakeId).length,0);
+  // Restore the fixture's original grant and retry the pending delivery.
+  await d1.prepare("UPDATE webhook_subscriptions SET enabled=1 WHERE id='d' AND revision=1").run();
+  await client.query('UPDATE mlflow_delivery SET due_at=0,hint_after=0 WHERE id=$1',[wakeId]);
+  await queue.send({mlflowDeliveryId:wakeId});
+  for (let i=0;i<100;i++) {
+    const {rows:[row]}=await client.query('SELECT outcome FROM mlflow_delivery WHERE id=$1',[wakeId]);
+    if (row.outcome==='success') break;
+    await delay(100);
+  }
+  assert.equal((await client.query('SELECT outcome FROM mlflow_delivery WHERE id=$1',[wakeId])).rows[0].outcome,'success');
+  assert.equal(received.filter(record=>record.id===wakeId).length,1);
+  assert.equal(await syncTransportReceipt(d1,producer,scope,token,wakeId),true);
+  assert.equal((await d1.prepare('SELECT outcome FROM hook_receipts WHERE delivery_id=?').bind(wakeId).first()).outcome,'success');
+  await queue.send({mlflowDeliveryId:wakeId});
+  for (let i=0;i<100 && acknowledgements.filter(item=>item.id===wakeId).length<3;i++) await delay(100);
+  assert.ok(acknowledgements.some(item=>item.id===wakeId && item.terminal));
+  assert.equal(received.filter(record=>record.id===wakeId).length,1);
+  console.log('PASS real Queue wakeup with withdrawn Tenjin grant, bounded denial and single restored effect');
+
+  // Force the other cutoff: the D1 permit commits, then transport policy
+  // withdrawal commits before the PostgreSQL send authorization.
+  await d1.prepare("INSERT INTO webhook_subscriptions VALUES ('e',1,'registered_model.created',1)").run();
+  await client.query('INSERT INTO mlflow_policy(scope,subscriber,revision,enabled,receiver) VALUES ($1,$2,1,true,$3)',[scope,'e',receiver]);
+  await d1.prepare("INSERT INTO registered_models(name,created_at,actor_id) VALUES ('policy-after-permit',1,'fixture')").run();
+  const raceSnapshot=await d1.prepare("SELECT * FROM hook_event_snapshots WHERE json_extract(payload,'$.name')='policy-after-permit'").first();
+  const raceId=(await admit(d1,raceSnapshot.event_id,'e',1)).delivery_id;
+  assert.equal(await bindTransport(d1,scope,raceId,raceSnapshot.event_id,'e',1),true);
+  const raceBody=Buffer.from(JSON.stringify({entity:'registered_model',action:'created',timestamp:raceSnapshot.occurred_at,
+    data:{name:'policy-after-permit',tags:{},description:''}}));
+  await store.admit(scope,{id:raceId,subscriber:'e',revision:1,body:raceBody,timestamp:Math.floor(Date.parse(raceSnapshot.occurred_at)/1000)});
+  const raceClaim=await store.claim(scope,raceId,now(),now()+30);
+  let raceEffects=0;
+  let permitCommits=0;
+  const raceEnv={MLFLOW_SCOPE:scope,MLFLOW_RECEIVER_URL:receiver,TENJIN_PERMIT_TOKEN:'p'.repeat(43),
+    RECEIVER:{async fetch(){raceEffects++;return new Response(null,{status:204});}},
+    TENJIN_PERMIT:{async fetch(url,init){
+      const response=await permitWorker.fetch(url,init);
+      assert.equal(response.status,204);
+      permitCommits++;
+      await client.query("UPDATE mlflow_policy SET enabled=false WHERE scope=$1 AND subscriber='e'",[scope]);
+      return response;
+    }}};
+  assert.deepEqual(await dispatchMlflow({store,attempt:raceClaim,env:raceEnv,clock:Date.now}),{outcome:'held'});
+  assert.equal(permitCommits,1);
+  assert.equal((await d1.prepare('SELECT count(*) n FROM hook_send_permits WHERE delivery_id=?').bind(raceId).first()).n,1);
+  assert.equal((await client.query('SELECT count(*)::int n FROM mlflow_attempt_start WHERE delivery_id=$1 AND send_authorized_at IS NOT NULL',[raceId])).rows[0].n,0);
+  assert.equal(raceEffects,0);
+  // A new fenced attempt is admitted after approval returns. The original
+  // attempt must remain unable to obtain transport authorization.
+  await client.query("UPDATE mlflow_policy SET enabled=true WHERE scope=$1 AND subscriber='e'",[scope]);
+  await client.query('UPDATE mlflow_delivery SET lease_until=0 WHERE id=$1',[raceId]);
+  const retryClaim=await store.claim(scope,raceId,now(),now()+30);
+  assert.ok(retryClaim.epoch>raceClaim.epoch);
+  raceEnv.TENJIN_PERMIT={fetch:(url,init)=>permitWorker.fetch(url,init)};
+  assert.deepEqual(await dispatchMlflow({store,attempt:retryClaim,env:raceEnv,clock:Date.now}),{outcome:'success',settled:true,status:204});
+  assert.equal(raceEffects,1);
+  assert.equal((await client.query('SELECT count(*)::int n FROM mlflow_attempt_start WHERE delivery_id=$1 AND send_authorized_at IS NOT NULL',[raceId])).rows[0].n,1);
+  assert.equal(await syncTransportReceipt(d1,producer,scope,token,raceId),true);
+  assert.equal((await d1.prepare('SELECT outcome FROM hook_receipts WHERE delivery_id=?').bind(raceId).first()).outcome,'success');
+  console.log('PASS committed Tenjin permit followed by transport withdrawal and fenced recovery');
+
+
 
 } finally {
   try { if(mf) await mf.dispose(); }
