@@ -417,6 +417,51 @@ try {
   assert.equal((await d1.prepare('SELECT outcome FROM hook_receipts WHERE delivery_id=?').bind(raceId).first()).outcome,'success');
   console.log('PASS committed Tenjin permit followed by transport withdrawal and fenced recovery');
 
+  // Drop the reply only after the real private Worker has committed the D1
+  // permit. A retry must still reserve a new epoch and pay for just one send.
+  await d1.prepare("INSERT INTO registered_models(name,created_at,actor_id) VALUES ('lost-permit-ack',1,'fixture')").run();
+  const ackSnap=await d1.prepare("SELECT * FROM hook_event_snapshots WHERE json_extract(payload,'$.name')='lost-permit-ack'").first();
+  const ackId=(await admit(d1,ackSnap.event_id,'e',1)).delivery_id;
+  assert.equal(await bindTransport(d1,scope,ackId,ackSnap.event_id,'e',1),true);
+  const ackBody=Buffer.from(JSON.stringify({entity:'registered_model',action:'created',timestamp:ackSnap.occurred_at,
+    data:{name:'lost-permit-ack',tags:{},description:''}}));
+  await store.admit(scope,{id:ackId,subscriber:'e',revision:1,body:ackBody,timestamp:Math.floor(Date.parse(ackSnap.occurred_at)/1000)});
+  const ackFirst=await store.claim(scope,ackId,now(),now()+30);
+  const effects=[];
+  let committed=0;
+  const ackEnv={...raceEnv,RECEIVER:{async fetch(url,init){
+    effects.push(new Headers(init.headers).get('x-mlflow-delivery-id'));
+    return new Response(null,{status:204});
+  }},TENJIN_PERMIT:{async fetch(url,init){
+    const response=await permitWorker.fetch(url,init);
+    if(response.status===204 && ++committed===1) throw Error('fixture lost reply');
+    return response;
+  }}};
+  const sendCount=async()=> (await client.query(
+    'SELECT count(*)::int n FROM mlflow_attempt_start WHERE delivery_id=$1 AND send_authorized_at IS NOT NULL',[ackId])).rows[0].n;
+  const doDispatch=attempt=>dispatchMlflow({store,attempt,env:ackEnv,clock:Date.now,random:()=>0});
+  assert.deepEqual(await doDispatch(ackFirst),{outcome:'pending',settled:true,permitUnavailable:true});
+  assert.equal(committed,1);
+  assert.equal((await d1.prepare('SELECT count(*) n FROM hook_send_permits WHERE delivery_id=?').bind(ackId).first()).n,1);
+  const afterLoss=(await client.query('SELECT due_at,last_result FROM mlflow_delivery WHERE id=$1',[ackId])).rows[0];
+  assert.equal(afterLoss.last_result,'permit_unavailable');
+  const due=Number(afterLoss.due_at);
+  assert.equal(await store.claim(scope,ackId,due-1,due+30),null);
+  assert.equal(await sendCount(),0);
+  assert.deepEqual(effects,[]);
+  await delay(Math.max(0,due*1000-Date.now()+10));
+  const ackRetry=await store.claim(scope,ackId,now(),now()+30);
+  assert.ok(ackRetry.epoch>ackFirst.epoch);
+  assert.deepEqual(await doDispatch(ackFirst),{outcome:'held'});
+  assert.deepEqual(await doDispatch(ackRetry),{outcome:'success',settled:true,status:204});
+  assert.equal(committed,2);
+  assert.equal(await sendCount(),1);
+  assert.deepEqual(effects,[ackId]);
+  assert.equal(await syncTransportReceipt(d1,producer,scope,token,ackId),true);
+  assert.equal((await d1.prepare('SELECT outcome FROM hook_receipts WHERE delivery_id=?').bind(ackId).first()).outcome,'success');
+  console.log(JSON.stringify({event:'permit_ack_recovery',permits:committed,authorized:1,received:effects.length,
+    staleHeld:true,earlyHeld:true,terminal:'success'}));
+
 
 
 } finally {
